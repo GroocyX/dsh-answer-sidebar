@@ -337,12 +337,11 @@ window.__ModuleLoader__.load({
       'font-family:inherit;box-shadow:var(--dsw-elevation-soft);',
       'transition:box-shadow .12s ease}',
       '.dsh-answer-input:focus-visible{outline:2px solid var(--dsw-static-blue-500);outline-offset:1px}',
-      '.dsh-answer-running{display:inline-flex;align-items:center;gap:6px;font-size:12px;',
-      'color:var(--dsw-alias-label-secondary);white-space:nowrap}',
-      '.dsh-answer-running-dot{width:8px;height:8px;border-radius:50%;',
-      'background:var(--dsw-static-blue-500);animation:dsh-answer-pulse 1.2s ease-in-out infinite}',
-      '@keyframes dsh-answer-pulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}',
-      '@media (prefers-reduced-motion: reduce){.dsh-answer-running-dot{animation:none;opacity:.9}}',
+      '.dsh-answer-running{display:inline-flex;align-items:center;color:var(--dsw-alias-label-secondary);',
+      'white-space:nowrap}',
+      '.dsh-answer-spin{display:block;animation:dsh-answer-spin 1s linear infinite}',
+      '@keyframes dsh-answer-spin{to{transform:rotate(360deg)}}',
+      '@media (prefers-reduced-motion: reduce){.dsh-answer-spin{animation:none}}',
       '.dsh-answer-quote{padding:8px 10px;border-radius:var(--dsw-radius-md);',
       'background:var(--dsw-alias-interactive-bg-hover);font-size:12px;line-height:1.5;',
       'max-height:58px;overflow:hidden;opacity:.85}',
@@ -1334,7 +1333,24 @@ window.__ModuleLoader__.load({
                       className: 'dsh-answer-running',
                       style: { marginLeft: 'auto' },
                       title: '该子会话正在运行',
-                    }, h('span', { className: 'dsh-answer-running-dot' }), '进行中')
+                      'aria-label': '运行中',
+                    }, h('svg', {
+                      className: 'dsh-answer-spin',
+                      width: 14,
+                      height: 14,
+                      viewBox: '0 0 24 24',
+                      fill: 'none',
+                      'aria-hidden': 'true',
+                    },
+                    h('circle', {
+                      cx: 12,
+                      cy: 12,
+                      r: 9,
+                      stroke: 'currentColor',
+                      strokeWidth: 3,
+                      strokeDasharray: '42 14',
+                      strokeLinecap: 'round',
+                    })))
                     : null))
               return h('div', { key: id, style: archived ? { ...rowWrapStyle, opacity: 0.55 } : rowWrapStyle }, rowTop, rowBottom)
             })),

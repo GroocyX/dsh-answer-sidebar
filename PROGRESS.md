@@ -78,6 +78,7 @@
 | 发布准备 | 2026-12-09 | 仓库化完成：README / CHANGELOG / LICENSE / .gitignore / docs（ARCHITECTURE、DEVELOPMENT、PUBLISHING）/ .github CI / package.json 元数据（去 private、补 repository/homepage/bugs/keywords）。由 4 个子智能体分工产出，460 条 `文件:行号` 引用经快照 diff 精修后 0 越界 |
 | 0.33.3 | 2026-12-10 | 修首屏空窗：进面板时「同步」按钮与「最新 N 轮」要等进度接口返回才出现。现在把父会话轮次按 sessionId 缓存在 localStorage（键 dsh-answer-sidebar:parentturn:v1），首帧用缓存渲染，数据回来后再静默刷新 |
 | 0.33.4 | 2026-12-10 | 面板增「进行中」指示：正在运行的子会话在第二行右侧显示脉冲圆点 + 进行中，取 SessionSummary.running；同步/补全的进度文字优先，二者不并存；支持 prefers-reduced-motion |
+| 0.33.5 | 2026-12-10 | 运行指示改为旋转圆环（内联 SVG，14px，spin 1s linear 无限），对齐宿主 IconLoadingOutlineRegular 的观感；不再显示「进行中」文字，保留 aria-label 与 tooltip；prefers-reduced-motion 下停转 |
 
 ## 复用原则（硬规则）
 

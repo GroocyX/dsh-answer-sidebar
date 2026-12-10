@@ -4,6 +4,11 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)（SemVer）：`0.x` 阶段次版本号对应功能，修订号对应修复。带「含 …」的条目表示把若干细碎补丁合并到该功能版本下叙述。
 
+## [0.33.5] - 2026-12-10
+
+- **变更**：运行指示由「脉冲圆点 + 进行中」改为**旋转圆环**，与宿主 `IconLoadingOutlineRegular`（`spin 1s linear infinite`）观感一致；不再占用文字宽度，右侧只留一个 14px 图标。
+- **无障碍**：`prefers-reduced-motion` 下停止旋转，并附带 `aria-label="运行中"` 与悬停说明。
+
 ## [0.33.4] - 2026-12-10
 
 - **新增**：管理面板中正在运行的子会话，第二行右侧显示脉冲圆点与「进行中」，数据取自会话摘要的 `running` 字段；同步或补全的进度文字优先显示，二者不叠加。
