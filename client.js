@@ -36,6 +36,34 @@ window.__ModuleLoader__.load({
     const TAB_KIND = 'answersidebar'
     const STORE_KEY = 'dsh-answer-sidebar:v4'
     const TURNS_KEY = 'dsh-answer-sidebar:turns:v1'
+    // Last known parent Turn per Session: lets the first paint show 同步 and
+    // 最新 N 轮 immediately instead of waiting for /progress to answer.
+    const PARENT_KEY = 'dsh-answer-sidebar:parentturn:v1'
+    let parentTurns = (() => {
+      try {
+        const raw = window.localStorage.getItem(PARENT_KEY)
+        const parsed = raw === null ? {} : JSON.parse(raw)
+        return parsed !== null && typeof parsed === 'object' ? parsed : {}
+      } catch (_unreadable) {
+        return {}
+      }
+    })()
+
+    function cachedParentTurn(parentId) {
+      const value = parentTurns[parentId]
+      return typeof value === 'number' ? value : undefined
+    }
+
+    function rememberParentTurn(parentId, turn) {
+      if (typeof turn !== 'number') return
+      if (parentTurns[parentId] === turn) return
+      parentTurns = { ...parentTurns, [parentId]: turn }
+      try {
+        window.localStorage.setItem(PARENT_KEY, JSON.stringify(parentTurns))
+      } catch (_unwritable) {
+        // Only costs the instant first paint.
+      }
+    }
     const SORT_KEY = 'dsh-answer-sidebar:sort:v1'
     const SORT_OPTIONS = [
       { id: 'default', label: '默认' },
@@ -807,7 +835,7 @@ window.__ModuleLoader__.load({
       const bucketValue = useBucket(sessionId)
       // Declared before any derived list: `hasLiveSession` reads them during the
       // same render pass, so they must not be declared later (TDZ).
-      const [parentTurn, setParentTurn] = useState(undefined)
+      const [parentTurn, setParentTurn] = useState(() => cachedParentTurn(sessionId))
       const [liveChildren, setLiveChildren] = useState(undefined)
       // A child created in THIS pane is not necessarily in the Host listing yet;
       // exempting it prevents the "deleted child" guard from bouncing the pane
@@ -1093,7 +1121,10 @@ window.__ModuleLoader__.load({
         let cancelled = false
         api.parentTurn(sessionId).then((state) => {
           if (cancelled) return
-          setParentTurn(typeof state.turn === 'number' ? state.turn : undefined)
+          if (typeof state.turn === 'number') {
+            setParentTurn(state.turn)
+            rememberParentTurn(sessionId, state.turn)
+          }
           setLiveChildren(Array.isArray(state.children) ? new Set(state.children) : undefined)
           // Seed x/y once for children created before spans were tracked; after
           // that the pane relies on its own record and never scans logs again.
