@@ -76,7 +76,7 @@
 | 0.33.1 | 2026-12-09 | 模式「摘要」更名为「全文摘要」（按钮、提示、子会话标签 `答疑 · 全文摘要` 同步），与「引用第 N 轮 / 完整继承」形成清晰对照；面板胶囊前缀仍用短的「摘要」以省宽度 |
 | 0.33.2 | 2026-12-09 | 发布前修三处：①`lastAnsweredTurn` 注释与实现矛盾已改正；②同步 delta 改为要求助手正文（`isQuotable`），并在 `turnTextParts` 过滤结算通知；③续传落地——失败批首轮记入 `resumeAt`，再点「同步」从 `resumeFrom-1` 续传，不再重发已送达批次 |
 | 发布准备 | 2026-12-09 | 仓库化完成：README / CHANGELOG / LICENSE / .gitignore / docs（ARCHITECTURE、DEVELOPMENT、PUBLISHING）/ .github CI / package.json 元数据（去 private、补 repository/homepage/bugs/keywords）。由 4 个子智能体分工产出，460 条 `文件:行号` 引用经快照 diff 精修后 0 越界 |
-| 0.33.3 | 2026-12-10 | 修首屏空窗：进面板时「同步」按钮与「最新 N 轮」要等  返回才出现。现在把父会话轮次按 sessionId 缓存在 localStorage（键 ），首帧用缓存渲染，数据回来后再静默刷新 |
+| 0.33.3 | 2026-12-10 | 修首屏空窗：进面板时「同步」按钮与「最新 N 轮」要等进度接口返回才出现。现在把父会话轮次按 sessionId 缓存在 localStorage（键 dsh-answer-sidebar:parentturn:v1），首帧用缓存渲染，数据回来后再静默刷新 |
 
 ## 复用原则（硬规则）
 
