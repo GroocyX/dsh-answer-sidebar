@@ -759,7 +759,7 @@ async function startAnswerChild(ctx, request) {
     () => {
       // Titles derived from the prompt degenerate for large digests; naming the
       // child after its answer keeps every context mode consistent.
-      void retitleFromAnswer(scoped, childId, parent.modelSelection).catch(() => undefined)
+      void retitleFromAnswer(ctx, childId, parent.modelSelection).catch(() => undefined)
     },
     () => undefined,
   ).finally(() => {
