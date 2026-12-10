@@ -120,7 +120,9 @@ without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
 ![管理面板](screenshots/panel.png)
 
-<!-- 待补：screenshots/conversation.png（子会话内嵌对话）、screenshots/selection-chip.png（划选胶囊） -->
+![子会话内嵌对话](screenshots/conversation.png)
+
+![划选胶囊](screenshots/selection-chip.png)
 
 ## 已知限制
 
