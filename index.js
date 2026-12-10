@@ -499,7 +499,8 @@ function composeSearchPrompt(question, lastTurn) {
     '你是一个答疑助手，只回答上面这一个问题。',
     '不要接手、继续或推进主会话正在进行的工作，也不要向父会话发送消息。',
     '先判断现有上下文（问题本身与下面的最后一轮）是否足以回答。',
-    '不足以回答时，调用 ' + 'answer_search' + ' 工具：用关键词检索主会话，可多次换关键词；',
+    '不足以回答时，调用 answer_search 工具：用关键词检索主会话的段落，可多次换关键词；',
+    '不要使用 session_search / session_event_search 等全局检索工具：它们返回会话列表或整轮记录，而不是主会话段落。',
     '只依据检索返回的原文作答，工具返回的是相关段落而不是整轮对话。',
     '检索后仍然不足，直接说明缺少什么，不要臆测。',
     '回答尽量精简：先给结论，再给必要的解释。',
@@ -1189,9 +1190,19 @@ export function apply(ctx) {
         return { text, hits: hits.length }
       },
     }, {
-      when: context => context !== null && context !== undefined
-        && typeof context.agent?.id === 'string'
-        && answerChildren.has(context.agent.id),
+      when: (context) => {
+        const id = context !== null && context !== undefined && typeof context.agent?.id === 'string'
+          ? context.agent.id
+          : undefined
+        if (id === undefined) return false
+        if (answerChildren.has(id)) return true
+        // Header-based fallback: it exists before the first step runs, which is
+        // exactly when the tool selection is resolved.
+        const live = scoped.get('sessions')?.get?.(id)
+        return live !== undefined && live !== null
+          && live.header?.origin === 'subagent'
+          && typeof live.header?.parentSession === 'string'
+      },
     }), 'answer-sidebar: parent search tool')
   })
 
