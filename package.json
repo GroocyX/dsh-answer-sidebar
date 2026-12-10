@@ -1,6 +1,6 @@
 {
   "name": "dsh-answer-sidebar",
-  "version": "0.35.1",
+  "version": "0.35.2",
   "type": "module",
   "description": "Answer sub-sessions beside the main conversation: fork a child session for one turn or one term, keep it in the right sidebar, and leave the main context untouched.",
   "author": "GroocyX",
