@@ -77,6 +77,7 @@
 | 0.33.2 | 2026-12-09 | 发布前修三处：①`lastAnsweredTurn` 注释与实现矛盾已改正；②同步 delta 改为要求助手正文（`isQuotable`），并在 `turnTextParts` 过滤结算通知；③续传落地——失败批首轮记入 `resumeAt`，再点「同步」从 `resumeFrom-1` 续传，不再重发已送达批次 |
 | 发布准备 | 2026-12-09 | 仓库化完成：README / CHANGELOG / LICENSE / .gitignore / docs（ARCHITECTURE、DEVELOPMENT、PUBLISHING）/ .github CI / package.json 元数据（去 private、补 repository/homepage/bugs/keywords）。由 4 个子智能体分工产出，460 条 `文件:行号` 引用经快照 diff 精修后 0 越界 |
 | 0.33.3 | 2026-12-10 | 修首屏空窗：进面板时「同步」按钮与「最新 N 轮」要等进度接口返回才出现。现在把父会话轮次按 sessionId 缓存在 localStorage（键 dsh-answer-sidebar:parentturn:v1），首帧用缓存渲染，数据回来后再静默刷新 |
+| 0.33.4 | 2026-12-10 | 面板增「进行中」指示：正在运行的子会话在第二行右侧显示脉冲圆点 + 进行中，取 SessionSummary.running；同步/补全的进度文字优先，二者不并存；支持 prefers-reduced-motion |
 
 ## 复用原则（硬规则）
 

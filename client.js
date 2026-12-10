@@ -337,6 +337,12 @@ window.__ModuleLoader__.load({
       'font-family:inherit;box-shadow:var(--dsw-elevation-soft);',
       'transition:box-shadow .12s ease}',
       '.dsh-answer-input:focus-visible{outline:2px solid var(--dsw-static-blue-500);outline-offset:1px}',
+      '.dsh-answer-running{display:inline-flex;align-items:center;gap:6px;font-size:12px;',
+      'color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+      '.dsh-answer-running-dot{width:8px;height:8px;border-radius:50%;',
+      'background:var(--dsw-static-blue-500);animation:dsh-answer-pulse 1.2s ease-in-out infinite}',
+      '@keyframes dsh-answer-pulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}',
+      '@media (prefers-reduced-motion: reduce){.dsh-answer-running-dot{animation:none;opacity:.9}}',
       '.dsh-answer-quote{padding:8px 10px;border-radius:var(--dsw-radius-md);',
       'background:var(--dsw-alias-interactive-bg-hover);font-size:12px;line-height:1.5;',
       'max-height:58px;overflow:hidden;opacity:.85}',
@@ -1242,6 +1248,7 @@ window.__ModuleLoader__.load({
                 ? spanLabel(stored)
                 : (turnMatch !== null ? turnMatch[1] : '')
               const archived = isArchived(id)
+              const isRunning = detail !== undefined && detail !== null && detail.running === true
               const lag = typeof storedTurn === 'number' && typeof parentTurn === 'number' ? parentTurn - rowTurn : 0
               const shortId = String(id).replace('session-', '').slice(0, 8)
               const runningKind = progress !== null && progress.id === id ? progress.kind : null
@@ -1320,9 +1327,15 @@ window.__ModuleLoader__.load({
                       title: '归档后灰显、不可查看与追问，可随时取消归档（不删除任何数据）',
                       onClick: () => { void api.archive(id) },
                     }, '归档')),
-                statusText === ''
-                  ? null
-                  : h('span', { style: { marginLeft: 'auto', fontSize: '13px', opacity: 0.7, whiteSpace: 'nowrap' } }, statusText))
+                statusText !== ''
+                  ? h('span', { style: { marginLeft: 'auto', fontSize: '12px', opacity: 0.7, whiteSpace: 'nowrap' } }, statusText)
+                  : (isRunning
+                    ? h('span', {
+                      className: 'dsh-answer-running',
+                      style: { marginLeft: 'auto' },
+                      title: '该子会话正在运行',
+                    }, h('span', { className: 'dsh-answer-running-dot' }), '进行中')
+                    : null))
               return h('div', { key: id, style: archived ? { ...rowWrapStyle, opacity: 0.55 } : rowWrapStyle }, rowTop, rowBottom)
             })),
         // Composer block: one permanent editor owns the bottom of the pane.
