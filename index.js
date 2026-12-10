@@ -488,6 +488,41 @@ async function applyChildTitle(ctx, childSessionId, title) {
 }
 
 /**
+ * Prompt for a search child: one Turn of context up front, and a tool it may
+ * call when that context cannot answer the question.
+ * @param question - the user's question.
+ * @param lastTurn - most recent answered Turn, or an empty string.
+ * @returns the prompt text.
+ */
+function composeSearchPrompt(question, lastTurn) {
+  const guard = [
+    '你是一个答疑助手，只回答上面这一个问题。',
+    '不要接手、继续或推进主会话正在进行的工作，也不要向父会话发送消息。',
+    '先判断现有上下文（问题本身与下面的最后一轮）是否足以回答。',
+    '不足以回答时，调用 ' + 'answer_search' + ' 工具：用关键词检索主会话，可多次换关键词；',
+    '只依据检索返回的原文作答，工具返回的是相关段落而不是整轮对话。',
+    '检索后仍然不足，直接说明缺少什么，不要臆测。',
+    '回答尽量精简：先给结论，再给必要的解释。',
+  ].join('\n')
+  const context = lastTurn === '' ? '' : `\n\n【主会话最后一轮】\n${lastTurn}`
+  return `【问题】\n${question.trim()}${context}\n\n【回答要求】\n${guard}`
+}
+
+/**
+ * Most recent answered Turn, rendered for the search mode's initial context.
+ * @param ctx - Host context.
+ * @param parentSessionId - source Session.
+ * @returns a labelled Turn body, or an empty string.
+ */
+async function lastTurnText(ctx, parentSessionId) {
+  const delta = await buildDelta(ctx, parentSessionId, 0)
+  const items = Array.isArray(delta.items) ? delta.items : []
+  const last = items[items.length - 1]
+  if (last === undefined) return ''
+  return `第 ${last.turn} 轮\n${String(last.body).slice(0, 4000)}`
+}
+
+/**
  * Build the context a digest child receives: the whole answered history when it
  * is small, otherwise a hierarchical summary of it.
  * @param ctx - Host context.
@@ -629,7 +664,9 @@ async function startAnswerChild(ctx, request) {
     throw new Error('主会话当前不是活动状态，无法创建答疑子会话')
   }
 
-  const mode = request.mode === 'full' ? 'full' : (request.mode === 'digest' ? 'digest' : 'quote')
+  const mode = request.mode === 'full'
+    ? 'full'
+    : (request.mode === 'digest' ? 'digest' : (request.mode === 'search' ? 'search' : 'quote'))
   // An explicit selection wins over the Turn quote: the user pointed at the
   // exact text they want explained. Otherwise quote a Turn that actually
   // carries text — a blocked Turn has nothing to quote.
@@ -678,13 +715,21 @@ async function startAnswerChild(ctx, request) {
     const latest = await lastAnsweredTurn(ctx, request.parentSessionId)
     if (typeof latest === 'number') effectiveTurn = latest
   }
+  let searchContext = ''
+  if (mode === 'search') {
+    const latest = await lastAnsweredTurn(ctx, request.parentSessionId)
+    if (typeof latest === 'number') effectiveTurn = latest
+    searchContext = await lastTurnText(ctx, request.parentSessionId)
+  }
   const fallbackLabel = mode === 'full'
     ? '答疑 · 完整继承'
-    : (mode === 'digest'
-      ? `答疑 · 全文摘要${digestSummarized ? '' : '（原文）'}`
-      : (typeof effectiveTurn === 'number'
-        ? `答疑 · 第 ${effectiveTurn} 轮`
-        : (selection !== '' ? '答疑 · 选区' : '答疑')))
+    : (mode === 'search'
+      ? '答疑 · 自动搜索'
+      : (mode === 'digest'
+        ? `答疑 · 全文摘要${digestSummarized ? '' : '（原文）'}`
+        : (typeof effectiveTurn === 'number'
+          ? `答疑 · 第 ${effectiveTurn} 轮`
+          : (selection !== '' ? '答疑 · 选区' : '答疑'))))
   const activation = await subagents.startActivation({
     provider: mode === 'full' ? 'fork' : 'spawn',
     label: typeof request.label === 'string' && request.label !== '' ? request.label : fallbackLabel,
@@ -693,7 +738,9 @@ async function startAnswerChild(ctx, request) {
       type: 'text',
       text: mode === 'digest'
         ? composeDigestPrompt(request.question, digestText, digestSummarized)
-        : composePrompt(request.question, quote),
+        : (mode === 'search'
+          ? composeSearchPrompt(request.question, searchContext)
+          : composePrompt(request.question, quote)),
     }],
     parent,
     signal: new AbortController().signal,
@@ -702,6 +749,7 @@ async function startAnswerChild(ctx, request) {
   })
 
   const childId = activation.childId
+  answerChildren.set(childId, request.parentSessionId)
   const desiredTitle = titleFromQuestion(request.question)
   const titledEarly = await applyChildTitle(ctx, childId, desiredTitle)
   // Holding the activation past settlement buys nothing: the Host removes its
@@ -739,6 +787,103 @@ const SETTLEMENT_NOTE = [
  * Register the creation route next to the web carrier.
  * @param ctx - Host context of this plugin row.
  */
+/** Answer children allowed to call the parent-search tool, with their parent. */
+const answerChildren = new Map()
+
+const SEARCH_TOOL = 'answer_search'
+
+/**
+ * The parent Session of an answer child, from the registry or the live header.
+ * @param ctx - Host context with sessions.
+ * @param childId - candidate caller.
+ * @returns the parent id, or undefined when the caller is not an answer child.
+ */
+function parentOfChild(ctx, childId) {
+  const known = answerChildren.get(childId)
+  if (typeof known === 'string') return known
+  const live = ctx.get('sessions')?.get?.(childId)
+  const parent = live?.header?.parentSession
+  return typeof parent === 'string' ? parent : undefined
+}
+
+/**
+ * Split the parent's answered Turns into labelled paragraphs. The tool returns
+ * paragraphs rather than whole Turns so a search cannot flood the child.
+ * @param ctx - Host context with sessionQuery.
+ * @param parentSessionId - source Session.
+ * @returns labelled paragraphs in Turn order.
+ */
+async function parentParagraphs(ctx, parentSessionId) {
+  const query = ctx.get('sessionQuery')
+  if (query === undefined) return []
+  let events = []
+  try {
+    const snapshot = await query.readSession(parentSessionId)
+    events = snapshot !== null && snapshot !== undefined && Array.isArray(snapshot.events) ? snapshot.events : []
+  } catch (_unreadable) {
+    return []
+  }
+  const paragraphs = []
+  for (const [turn, parts] of [...turnTextParts(events).entries()].sort((left, right) => left[0] - right[0])) {
+    if (!Array.isArray(parts)) continue
+    for (const part of parts) {
+      const pieces = String(part.text ?? '').split(/\n{2,}/)
+      for (const piece of pieces) {
+        const text = piece.trim()
+        if (text.length >= 20) paragraphs.push({ turn, role: part.role, text })
+      }
+    }
+  }
+  return paragraphs
+}
+
+/**
+ * Keyword search over the parent's paragraphs.
+ * @param ctx - Host context.
+ * @param parentSessionId - source Session.
+ * @param queryText - keywords from the child.
+ * @param limit - maximum paragraphs to return.
+ * @returns matched paragraphs, best first.
+ */
+async function searchParent(ctx, parentSessionId, queryText, limit) {
+  const trimmed = queryText.trim()
+  if (trimmed.length < 2) return []
+  const terms = [...new Set(trimmed.split(/[\s,，。；;、:：!！?？]+/).filter(term => term.length >= 2))]
+  if (terms.length <= 1) {
+    const chars = [...trimmed.replace(/\s+/g, '')]
+    for (let index = 0; index + 1 < chars.length; index += 1) terms.push(chars[index] + chars[index + 1])
+  }
+  const paragraphs = await parentParagraphs(ctx, parentSessionId)
+  const scored = []
+  for (const paragraph of paragraphs) {
+    let score = 0
+    for (const term of terms) {
+      if (term !== '' && paragraph.text.includes(term)) score += 1
+    }
+    if (score > 0) scored.push({ ...paragraph, score })
+  }
+  scored.sort((left, right) => right.score - left.score || left.turn - right.turn)
+  return scored.slice(0, Math.max(1, Math.min(limit, 5)))
+}
+
+/**
+ * Render matched paragraphs for the model, bounded in characters.
+ * @param hits - matched paragraphs.
+ * @returns the tool text.
+ */
+function renderHits(hits) {
+  let total = 0
+  const blocks = []
+  for (const hit of hits) {
+    const body = hit.text.length > 700 ? `${hit.text.slice(0, 700)}…` : hit.text
+    const block = `【第 ${hit.turn} 轮 · ${hit.role}】\n${body}`
+    if (total + block.length > 2500) break
+    total += block.length
+    blocks.push(block)
+  }
+  return blocks.join('\n\n')
+}
+
 export function apply(ctx) {
   ctx.inject(['webServer', 'agents', 'subagents'], (scoped) => {
     scoped.effect(() => scoped.webServer.register({
@@ -1007,6 +1152,49 @@ export function apply(ctx) {
 
   // Prompt-side clarification: the settlement records stay in the parent log,
   // so the only lever is telling the parent model how to read them.
+  ctx.inject(['tools', 'sessionQuery', 'sessions'], (scoped) => {
+    scoped.effect(() => scoped.tools.register({
+      name: SEARCH_TOOL,
+      description: '在主会话里按关键词检索相关段落（仅答疑子会话可用）。返回命中的段落而不是整轮对话，可换关键词多次调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '检索关键词，多个用空格分隔' },
+          limit: { type: 'integer', minimum: 1, maximum: 5, description: '返回段落数，默认 3' },
+        },
+        required: ['query'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { text: { type: 'string' }, hits: { type: 'integer' } },
+          required: ['text'],
+        },
+        render: (_args, value) => [{
+          type: 'text',
+          text: value !== null && typeof value === 'object' && typeof value.text === 'string' ? value.text : '',
+        }],
+      },
+      async execute(args, exec) {
+        const caller = exec?.agent?.id
+        const parentId = typeof caller === 'string' ? parentOfChild(scoped, caller) : undefined
+        if (parentId === undefined) throw new Error('该工具只对答疑子会话开放')
+        const queryText = args !== null && typeof args === 'object' && typeof args.query === 'string' ? args.query : ''
+        const limit = args !== null && typeof args === 'object' && typeof args.limit === 'number' ? args.limit : 3
+        const hits = await searchParent(scoped, parentId, queryText, limit)
+        const text = hits.length === 0
+          ? '没有检索到相关段落。可以换更短或更通用的关键词再试。'
+          : renderHits(hits)
+        return { text, hits: hits.length }
+      },
+    }, {
+      when: context => context !== null && context !== undefined
+        && typeof context.agent?.id === 'string'
+        && answerChildren.has(context.agent.id),
+    }), 'answer-sidebar: parent search tool')
+  })
+
   ctx.inject(['systemPrompt'], (scoped) => {
     scoped.effect(() => scoped.systemPrompt.context({
       name: 'answer-sidebar/settlement-note',

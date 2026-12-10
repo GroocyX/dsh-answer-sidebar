@@ -139,7 +139,8 @@ window.__ModuleLoader__.load({
       if (value === null || typeof value !== 'object') return undefined
       if (typeof value.x === 'number' && typeof value.y === 'number') {
         const digest = value.digest === true
-        return { x: digest ? 1 : value.x, y: value.y, full: value.full === true, digest }
+        const mode = typeof value.mode === 'string' ? value.mode : undefined
+        return { x: digest ? 1 : value.x, y: value.y, full: value.full === true, digest, mode }
       }
       if (Array.isArray(value.ranges)) {
         let x
@@ -158,7 +159,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Record the span a freshly created child carries. */
-    function rememberTurn(childId, turn, full, digest) {
+    function rememberTurn(childId, turn, full, digest, mode) {
       if (typeof turn !== 'number' || !Number.isFinite(turn)) return
       // Both full inheritance and the digest cover the WHOLE history, so their
       // span starts at Turn 1; only a quoted child is pinned to one Turn.
@@ -170,6 +171,7 @@ window.__ModuleLoader__.load({
           y: turn,
           full: full === true,
           digest: digest === true,
+          mode: typeof mode === 'string' ? mode : undefined,
         },
       }
       persistTurns()
@@ -188,6 +190,7 @@ window.__ModuleLoader__.load({
           y: Math.max(previousY, last),
           full: base !== undefined && base.full,
           digest: base !== undefined && base.digest === true,
+          mode: base !== undefined ? base.mode : undefined,
         },
       }
       persistTurns()
@@ -239,6 +242,7 @@ window.__ModuleLoader__.load({
       { id: 'quote', label: '引用本轮', hint: '带上这一轮的问答作为引用，子会话只作答' },
       { id: 'digest', label: '摘要', hint: '由主会话的模型把已有对话压缩成要点后交给子会话（省上下文，细节会损失）' },
       { id: 'full', label: '完整继承', hint: '继承主会话全部历史（子会话容易当成继续做任务）' },
+      { id: 'search', label: '自动搜索', hint: '只带上最后一轮；子会话判断信息不足时，用关键词回主会话检索相关段落' },
     ]
 
     // ------------------------------------------------------------------ store
@@ -747,7 +751,12 @@ window.__ModuleLoader__.load({
             quote: draft.quote,
             selection: draft.selection,
           })
-          .then((childId) => { setBusy(false); setText(''); onSent(childId) })
+          .then((childId) => {
+            rememberTurn(childId, typeof draft.turn === 'number' ? draft.turn : 1, mode === 'full', mode === 'digest', mode)
+            setBusy(false)
+            setText('')
+            onSent(childId)
+          })
           .catch((failure) => { setBusy(false); setError(errorText(failure)) })
       }, [busy, sessionId, draft.turn, draft.quote, mode, text, cwd, onSent])
 
@@ -775,7 +784,13 @@ window.__ModuleLoader__.load({
             title: '继承主会话全部历史（子会话容易当成继续做任务）',
             className: mode === 'full' ? BTN + ' dsh-answer-chip-on' : BTN,
             onClick: () => { setMode('full'); setTurnsOpen(false) },
-          }, '完整继承')),
+          }, '完整继承'),
+          h('button', {
+            type: 'button',
+            title: '自动搜索：只带最后一轮，信息不足时子会话用关键词回主会话检索相关段落',
+            className: mode === 'search' ? BTN + ' dsh-answer-chip-on' : BTN,
+            onClick: () => { setMode('search'); setTurnsOpen(false) },
+          }, '自动搜索')),
         turnsOpen && mode === 'quote'
           ? h('div', {
             style: {
@@ -1324,6 +1339,7 @@ window.__ModuleLoader__.load({
               const storedTurn = stored === undefined ? undefined : stored.y
               const isFullInherit = stored !== undefined && stored.full === true
               const isDigest = stored !== undefined && stored.digest === true
+              const isSearch = (stored !== undefined && stored.mode === 'search') || creationLabel.includes('自动搜索')
               const rowTurn = typeof storedTurn === 'number'
                 ? storedTurn
                 : (turnMatch !== null ? Number(turnMatch[1]) : undefined)
@@ -1344,16 +1360,25 @@ window.__ModuleLoader__.load({
                 archived
                   ? h('span', { style: { ...chipStyle, background: 'color-mix(in srgb,var(--dsw-alias-label-primary) 16%,transparent)' } }, '已归档')
                   : null,
-                coverage === ''
-                  ? null
-                  : h('span', {
+                isSearch
+                  ? h('span', {
+                    style: {
+                      ...chipStyle,
+                      color: 'var(--dsw-alias-state-warn-primary)',
+                      background: 'color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent)',
+                    },
+                    title: '创建时只带最后一轮；信息不足时它用关键词回主会话检索段落，上下文轮数不固定',
+                  }, '自动搜索')
+                  : (coverage === ''
+                    ? null
+                    : h('span', {
                     style: { ...chipStyle, maxWidth: '46%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
                     title: isFullInherit
                       ? `创建时完整继承主会话，覆盖第 ${coverage} 轮`
                       : (isDigest
                         ? `主会话历史被压缩成摘要后交给它，覆盖第 ${coverage} 轮`
                         : `该子会话实际带有主会话第 ${coverage} 轮的内容`),
-                  }, `${isFullInherit ? '继承 ' : (isDigest ? '摘要 ' : '')}${coverage} 轮`),
+                  }, `${isFullInherit ? '继承 ' : (isDigest ? '摘要 ' : '')}${coverage} 轮`)),
                 h('span', {
                   style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
                   title: shortId + ' · ' + label,
