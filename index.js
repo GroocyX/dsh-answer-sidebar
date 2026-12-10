@@ -463,17 +463,17 @@ async function applyChildTitle(ctx, childSessionId, title) {
   // through sessionController would resolve/resume the Agent first, which can be
   // refused while the child's first turn still owns the writer.
   const titles = ctx.get('sessionTitle')
-  const agent = ctx.get('sessions')?.get?.(childSessionId)
-  if (titles !== undefined && agent !== undefined && agent !== null) {
+  const liveSession = ctx.get('sessions')?.get?.(childSessionId)
+  if (titles !== undefined && liveSession !== undefined && liveSession !== null) {
     try {
-      const accepted = titles.rename(agent.session, title)
+      const accepted = titles.rename(liveSession, title)
       ctx.logger?.info?.(`[answer-sidebar] titled ${childSessionId} -> "${accepted?.title ?? title}"`)
       return true
     } catch (error) {
       ctx.logger?.warn?.(`[answer-sidebar] direct rename failed for ${childSessionId}: ${String(error)}`)
     }
   } else {
-    ctx.logger?.warn?.(`[answer-sidebar] direct rename unavailable for ${childSessionId} (titles=${titles !== undefined}, agent=${agent !== undefined && agent !== null})`)
+    ctx.logger?.warn?.(`[answer-sidebar] direct rename unavailable for ${childSessionId} (titles=${titles !== undefined}, session=${liveSession !== undefined && liveSession !== null})`)
   }
   const controller = ctx.get('sessionController')
   if (controller === undefined) return false
