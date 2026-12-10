@@ -1392,7 +1392,7 @@ window.__ModuleLoader__.load({
                     onClick: () => { void api.unarchive(id) },
                   }, '取消归档')
                   : h(React.Fragment, null,
-                    (lag > 0 || runningKind === 'sync')
+                    (!isSearch && (lag > 0 || runningKind === 'sync'))
                       ? h('button', {
                         type: 'button', className: BTN_PRIMARY,
                         title: '把主会话从该子会话的覆盖终点之后新增的轮次推进过来（x ~ 当前轮）；若上次中断则从断点续传',
@@ -1403,7 +1403,7 @@ window.__ModuleLoader__.load({
                         },
                       }, runningKind === 'sync' ? '同步中…' : '同步')
                       : null,
-                    (canRepair || runningKind === 'repair')
+                    (!isSearch && (canRepair || runningKind === 'repair'))
                       ? h('button', {
                         type: 'button', className: confirmFull === id ? BTN_WARN + ' dsh-answer-chip-on' : BTN_WARN,
                         title: '只补齐历史：从第 1 轮重发到该子会话已有的终点（1 ~ y），不会把主会话后来的轮次带进来',
