@@ -1336,8 +1336,8 @@ window.__ModuleLoader__.load({
                       'aria-label': '运行中',
                     }, h('svg', {
                       className: 'dsh-answer-spin',
-                      width: 14,
-                      height: 14,
+                      width: 18,
+                      height: 18,
                       viewBox: '0 0 24 24',
                       fill: 'none',
                       'aria-hidden': 'true',
