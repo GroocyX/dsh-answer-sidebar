@@ -81,6 +81,7 @@
 | 0.33.5 | 2026-12-10 | 运行指示改为旋转圆环（内联 SVG，14px，spin 1s linear 无限），对齐宿主 IconLoadingOutlineRegular 的观感；不再显示「进行中」文字，保留 aria-label 与 tooltip；prefers-reduced-motion 下停转 |
 | 0.34.0 | 2026-12-10 | 收口：①运行圆环放大到 18px；②运行结束显示绿色「已完成」5 秒后消失（用 useRef 记录上一帧 running，仅 true→false 触发）；③「补全历史」改琥珀色；④修 TDZ（效应器移到 ordered 之后）；⑤首帧过滤已删子会话（children 缓存 + 24h TTL） |
 | 0.35.0 | 2026-12-10 | 护栏改门槛：去掉「不要调用工具」硬禁令，改为「缺关键信息且能低成本补齐时才调用；默认无副作用，写操作需先说明理由并最小改动」；仍禁止接手主任务与向父会话发消息。按分开节奏：打 tag、不发 Release |
+| 0.35.1 | 2026-12-10 | 修标题：摘要/完整继承子会话的标题退化为前缀截断（`session-title-llm` 输入上限 4096 字节 → 抛错 → fallback）。改为创建后立即用本轮输入命名：`ctx.get('sessions').get(id)`（返回 **Session** 而非 Agent）交给 `sessionTitle.rename`，写入 `user` 来源标题并被钉住，后续不再重算；回退掉「用回答生成标题」方案 |
 
 ## 复用原则（硬规则）
 

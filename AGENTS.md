@@ -24,7 +24,7 @@
   「静默注入上下文」不可行，改子会话内容只能走 `subagents.sendMessage`。
 - 子会话结算会以 user 消息唤醒父会话：用 `agent/pre-step` 返回 `{kind:'reject'}` 拦截，
   判据必须精确（只拦「纯结算通知」），否则会误杀用户消息。
-- 会话标题由**首条消息**生成，并会覆盖 `rename`：要摘要式标题就把问题放在消息最前面。
+- 会话标题：宿主在首条消息过大时会退化为「前缀截断」fallback（`session-title-llm` 的 4096 字节预算）。创建后立即用 `sessionTitle.rename(ctx.get('sessions').get(id), title)`（**传 Session，不是 Agent**）写入 `user` 来源标题即可钉住，后续自动生成不再改它。
 - 轮次判据统一为「助手有正文」；划选定位优先读 DOM `data-chat-turn`，文字匹配只作兜底。
 
 ## 发布与文档
