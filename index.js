@@ -451,64 +451,68 @@ function titleFromQuestion(question) {
 }
 
 /**
- * Apply an explicit title to a freshly created child. A failure is silent: the
- * Host fallback title is still better than failing the creation.
- * @param ctx - Host context with sessionController.
- * @param childSessionId - the answer child.
- * @param title - title derived from the question.
+ * Titles the Host itself degrades to when the provider's 4096-byte input budget
+ * is exceeded: the raw prefix of the first human message.
  */
-async function applyChildTitle(ctx, childSessionId, title) {
-  if (title === '') return false
-  // Preferred path: append the user title straight to the live Session. Going
-  // through sessionController would resolve/resume the Agent first, which can be
-  // refused while the child's first turn still owns the writer.
+const PREFIX_FALLBACK = /^(【问题】|【主会话|你是一个答疑助手|解释下面这段内容|你在 Windows 上)/
+
+/**
+ * Whether a title is the deterministic prefix fallback rather than a summary.
+ * @param title - projected title.
+ * @returns true for prefix fallbacks.
+ */
+function isPrefixFallbackTitle(title) {
+  return PREFIX_FALLBACK.test(title.trim())
+}
+
+/** How long the Host's own summariser gets before the question title takes over. */
+const TITLE_GRACE_MS = 6000
+
+/**
+ * Give the Host's title provider a chance to summarise within its own budget,
+ * then fall back to the user's question. Running this twice (creation and
+ * settlement) is harmless: an acceptable title short-circuits the rename.
+ * @param ctx - Host context with sessionTitle, sessions and sessionController.
+ * @param childSessionId - the answer child.
+ * @param question - the question the child was created with.
+ * @returns true when a usable title is in place.
+ */
+async function ensureChildTitle(ctx, childSessionId, question) {
+  const desired = titleFromQuestion(question)
+  if (desired === '') return false
   const titles = ctx.get('sessionTitle')
-  const liveSession = ctx.get('sessions')?.get?.(childSessionId)
-  if (titles !== undefined && liveSession !== undefined && liveSession !== null) {
-    try {
-      const accepted = titles.rename(liveSession, title)
-      ctx.logger?.info?.(`[answer-sidebar] titled ${childSessionId} -> "${accepted?.title ?? title}"`)
-      return true
-    } catch (error) {
-      ctx.logger?.warn?.(`[answer-sidebar] direct rename failed for ${childSessionId}: ${String(error)}`)
+  const sessions = ctx.get('sessions')
+  const deadline = Date.now() + TITLE_GRACE_MS
+  if (titles !== undefined && sessions !== undefined) {
+    while (Date.now() < deadline) {
+      const live = sessions.get(childSessionId)
+      if (live === undefined) break
+      const current = titles.get(live)?.title ?? ''
+      // The provider won: keep its summary instead of the question prefix.
+      if (current !== '' && !isPrefixFallbackTitle(current)) return true
+      await new Promise(resolve => setTimeout(resolve, 400))
     }
-  } else {
-    ctx.logger?.warn?.(`[answer-sidebar] direct rename unavailable for ${childSessionId} (titles=${titles !== undefined}, session=${liveSession !== undefined && liveSession !== null})`)
+    const live = sessions.get(childSessionId)
+    if (live !== undefined) {
+      try {
+        titles.rename(live, desired)
+        ctx.logger?.info?.(`[answer-sidebar] titled ${childSessionId} -> "${desired}"`)
+        return true
+      } catch (error) {
+        ctx.logger?.warn?.(`[answer-sidebar] direct rename failed for ${childSessionId}: ${String(error)}`)
+      }
+    }
   }
   const controller = ctx.get('sessionController')
   if (controller === undefined) return false
   try {
-    const renamed = await controller.rename({ sessionId: childSessionId, title })
-    ctx.logger?.info?.(`[answer-sidebar] renamed ${childSessionId} to "${renamed?.title ?? title}"`)
+    await controller.rename({ sessionId: childSessionId, title: desired })
+    ctx.logger?.info?.(`[answer-sidebar] controller titled ${childSessionId} -> "${desired}"`)
     return true
   } catch (error) {
     ctx.logger?.warn?.(`[answer-sidebar] controller rename failed for ${childSessionId}: ${String(error)}`)
     return false
   }
-}
-
-/**
- * Prompt for a search child: one Turn of context up front, and a tool it may
- * call when that context cannot answer the question.
- * @param question - the user's question.
- * @param lastTurn - most recent answered Turn, or an empty string.
- * @returns the prompt text.
- */
-function composeSearchPrompt(question, lastTurn) {
-  const guard = [
-    '你是一个答疑助手，只回答上面这一个问题。',
-    '不要接手、继续或推进主会话正在进行的工作，也不要向父会话发送消息。',
-    '先判断现有上下文（问题本身与下面的最后一轮）是否足以回答。',
-    '不足以回答时，调用 answer_search 工具：用关键词检索主会话的段落，可多次换关键词；',
-    '不要使用 session_search / session_event_search 等全局检索工具：它们返回会话列表或整轮记录，而不是主会话段落。',
-    '最多调用 answer_search 3 次；一旦检索到的段落足以回答，就停止检索并直接作答。',
-    '用中文回答（除非问题本身是其他语言）。',
-    '只依据检索返回的原文作答，工具返回的是相关段落而不是整轮对话。',
-    '检索后仍然不足，直接说明缺少什么，不要臆测。',
-    '回答尽量精简：先给结论，再给必要的解释。',
-  ].join('\n')
-  const context = lastTurn === '' ? '' : `\n\n【主会话最后一轮】\n${lastTurn}`
-  return `【问题】\n${question.trim()}${context}\n\n【回答要求】\n${guard}`
 }
 
 /**
@@ -754,8 +758,7 @@ async function startAnswerChild(ctx, request) {
   const childId = activation.childId
   answerChildren.set(childId, request.parentSessionId)
   if (mode === 'search') searchChildren.add(childId)
-  const desiredTitle = titleFromQuestion(request.question)
-  const titledEarly = await applyChildTitle(ctx, childId, desiredTitle)
+  void ensureChildTitle(ctx, childId, request.question).catch(() => undefined)
   // Holding the activation past settlement buys nothing: the Host removes its
   // own residency when the run settles (manager.ts:1102), so a later follow-up
   // always takes the restore path with the default `parent` delivery. The
@@ -766,13 +769,13 @@ async function startAnswerChild(ctx, request) {
       // The Host title derivation gives up on large digest prompts; name the child
       // after the question instead so every context mode reads the same. A second
       // attempt only happens when the first one was rejected.
-      if (!titledEarly) void applyChildTitle(ctx, childId, desiredTitle)
+      void ensureChildTitle(ctx, childId, request.question).catch(() => undefined)
     },
     () => undefined,
   ).finally(() => {
     void Promise.resolve(activation.dispose()).catch(() => undefined)
   })
-  return { sessionId: childId, turn: effectiveTurn, titled: titledEarly, title: desiredTitle }
+  return { sessionId: childId, turn: effectiveTurn }
 }
 
 /**
@@ -940,7 +943,7 @@ export function apply(ctx) {
           }
           try {
             const created = await startAnswerChild(scoped, payload)
-            send(response, 200, { ok: true, sessionId: created.sessionId, turn: created.turn, titled: created.titled, title: created.title })
+            send(response, 200, { ok: true, sessionId: created.sessionId, turn: created.turn })
           } catch (error) {
             send(response, 500, { ok: false, error: String(error) })
           }
