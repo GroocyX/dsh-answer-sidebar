@@ -1,0 +1,57 @@
+{
+  "name": "dsh-answer-sidebar",
+  "version": "0.33.2",
+  "type": "module",
+  "description": "Answer sub-sessions beside the main conversation: fork a child session for one turn or one term, keep it in the right sidebar, and leave the main context untouched.",
+  "author": "GroocyX",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GroocyX/dsh-answer-sidebar.git"
+  },
+  "homepage": "https://github.com/GroocyX/dsh-answer-sidebar#readme",
+  "bugs": {
+    "url": "https://github.com/GroocyX/dsh-answer-sidebar/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "subagent",
+    "sidebar",
+    "qa",
+    "answer-sidebar"
+  ],
+  "engines": {
+    "dsh": ">=0.2.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-api-session-controller"
+      ]
+    }
+  }
+}

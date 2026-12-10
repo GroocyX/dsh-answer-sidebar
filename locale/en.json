@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Answer Sub-sessions",
+    "description": "Open an answer sub-session for one turn or one term: it replies in a right-sidebar pane without occupying the main conversation's context, stays around for follow-ups, and never writes back to the main Session."
+  }
+}
