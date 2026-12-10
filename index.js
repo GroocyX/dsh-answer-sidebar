@@ -753,6 +753,7 @@ async function startAnswerChild(ctx, request) {
 
   const childId = activation.childId
   answerChildren.set(childId, request.parentSessionId)
+  if (mode === 'search') searchChildren.add(childId)
   const desiredTitle = titleFromQuestion(request.question)
   const titledEarly = await applyChildTitle(ctx, childId, desiredTitle)
   // Holding the activation past settlement buys nothing: the Host removes its
@@ -790,6 +791,38 @@ const SETTLEMENT_NOTE = [
  * Register the creation route next to the web carrier.
  * @param ctx - Host context of this plugin row.
  */
+/** Children created in search mode; the sync routes must reject them. */
+const searchChildren = new Set()
+
+/**
+ * Whether a child was created in search mode. The in-memory set covers the
+ * current process; after a restart the parent catalog label is the durable
+ * source ("答疑 · 自动搜索").
+ * @param ctx - Host context with sessionQuery.
+ * @param parentSessionId - parent Session.
+ * @param childSessionId - candidate child.
+ * @returns true when the child uses the search mode.
+ */
+async function isSearchChild(ctx, parentSessionId, childSessionId) {
+  if (searchChildren.has(childSessionId)) return true
+  const query = ctx.get('sessionQuery')
+  if (query === undefined) return false
+  try {
+    const snapshot = await query.readSession(parentSessionId)
+    const events = snapshot !== null && snapshot !== undefined && Array.isArray(snapshot.events) ? snapshot.events : []
+    for (const event of events) {
+      if (event.type !== 'subagent/catalog') continue
+      const id = event.data?.childId ?? event.data?.id
+      if (id !== childSessionId) continue
+      const label = typeof event.data?.label === 'string' ? event.data.label : ''
+      return label.includes('自动搜索')
+    }
+  } catch (_unreadable) {
+    return false
+  }
+  return false
+}
+
 /** Answer children allowed to call the parent-search tool, with their parent. */
 const answerChildren = new Map()
 
@@ -1051,6 +1084,14 @@ export function apply(ctx) {
           // Repair mode: cap the delta at the child's current coverage end, so a
           // hole-filling run never drags in Turns the child was not meant to see.
           const toTurn = payload !== null && typeof payload.toTurn === 'number' ? payload.toTurn : undefined
+          if (childSessionId !== '' && await isSearchChild(scoped, parentSessionId, childSessionId)) {
+            send(response, 409, {
+              ok: false,
+              error: 'search-mode',
+              message: '「自动搜索」子会话按需检索主会话，没有固定覆盖区间，因此不支持同步与补全历史',
+            })
+            return
+          }
           try {
             const agents = scoped.get('agents')
             const subagents = scoped.get('subagents')
