@@ -975,7 +975,13 @@ export function apply(ctx) {
             const created = await startAnswerChild(scoped, payload)
             send(response, 200, { ok: true, sessionId: created.sessionId, turn: created.turn })
           } catch (error) {
-            send(response, 500, { ok: false, error: String(error) })
+            const message = error !== null && typeof error === 'object' && typeof error.message === 'string'
+              ? error.message
+              : String(error)
+            // Client-side mistakes (nesting, missing parent, empty question) are
+            // 4xx; only an unexpected failure stays a 500.
+            const rejection = /答疑子会话内不能再创建|parentSessionId is required|question is required|主会话当前不是活动状态/.test(message)
+            send(response, rejection ? 400 : 500, { ok: false, error: message })
           }
         }, error => send(response, 400, { ok: false, error: String(error) }))
       },
