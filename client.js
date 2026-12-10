@@ -39,6 +39,40 @@ window.__ModuleLoader__.load({
     // Last known parent Turn per Session: lets the first paint show 同步 and
     // 最新 N 轮 immediately instead of waiting for /progress to answer.
     const PARENT_KEY = 'dsh-answer-sidebar:parentturn:v1'
+    // Last known set of children that really exist: without it the first paint
+    // let deleted catalog entries through until /progress answered.
+    const CHILDREN_KEY = 'dsh-answer-sidebar:children:v1'
+    let childSets = (() => {
+      try {
+        const raw = window.localStorage.getItem(CHILDREN_KEY)
+        const parsed = raw === null ? {} : JSON.parse(raw)
+        return parsed !== null && typeof parsed === 'object' ? parsed : {}
+      } catch (_unreadable) {
+        return {}
+      }
+    })()
+
+    // Entries are { ids, at }: a stale set is ignored so deletions cannot be
+    // "revived" by a cache written before they happened.
+    const CHILD_SET_TTL = 24 * 60 * 60 * 1000
+
+    function cachedChildren(parentId) {
+      const value = childSets[parentId]
+      if (value === null || typeof value !== 'object') return undefined
+      if (!Array.isArray(value.ids)) return undefined
+      if (typeof value.at !== 'number' || Date.now() - value.at > CHILD_SET_TTL) return undefined
+      return value.ids.filter(id => typeof id === 'string')
+    }
+
+    function rememberChildren(parentId, ids) {
+      if (!Array.isArray(ids)) return
+      childSets = { ...childSets, [parentId]: { ids: ids.filter(id => typeof id === 'string'), at: Date.now() } }
+      try {
+        window.localStorage.setItem(CHILDREN_KEY, JSON.stringify(childSets))
+      } catch (_unwritable) {
+        // Only costs the instant first paint.
+      }
+    }
     let parentTurns = (() => {
       try {
         const raw = window.localStorage.getItem(PARENT_KEY)
@@ -841,7 +875,10 @@ window.__ModuleLoader__.load({
       // Declared before any derived list: `hasLiveSession` reads them during the
       // same render pass, so they must not be declared later (TDZ).
       const [parentTurn, setParentTurn] = useState(() => cachedParentTurn(sessionId))
-      const [liveChildren, setLiveChildren] = useState(undefined)
+      const [liveChildren, setLiveChildren] = useState(() => {
+        const cached = cachedChildren(sessionId)
+        return cached === undefined ? undefined : new Set(cached)
+      })
       // A child created in THIS pane is not necessarily in the Host listing yet;
       // exempting it prevents the "deleted child" guard from bouncing the pane
       // back to the list right after creation.
@@ -1017,7 +1054,11 @@ window.__ModuleLoader__.load({
           setSelected(childId)
           setJustCreated(childId)
           // Optimistically admit it, so the deleted-child guard cannot fire.
-          setLiveChildren(prev => (prev === undefined ? prev : new Set([...prev, childId])))
+          setLiveChildren((prev) => {
+            const next = prev === undefined ? prev : new Set([...prev, childId])
+            if (next !== undefined) rememberChildren(sessionId, [...next])
+            return next
+          })
           setRefreshSignal(value => value + 1)
         }
       }, [])
@@ -1170,7 +1211,10 @@ window.__ModuleLoader__.load({
             setParentTurn(state.turn)
             rememberParentTurn(sessionId, state.turn)
           }
-          setLiveChildren(Array.isArray(state.children) ? new Set(state.children) : undefined)
+          if (Array.isArray(state.children)) {
+            setLiveChildren(new Set(state.children))
+            rememberChildren(sessionId, state.children)
+          }
           // Seed x/y once for children created before spans were tracked; after
           // that the pane relies on its own record and never scans logs again.
           if (!Array.isArray(state.children)) return
