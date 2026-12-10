@@ -516,6 +516,31 @@ async function ensureChildTitle(ctx, childSessionId, question) {
 }
 
 /**
+ * Prompt for a search child: one Turn of context up front, and a tool it may
+ * call when that context cannot answer the question.
+ * @param question - the user's question.
+ * @param lastTurn - most recent answered Turn, or an empty string.
+ * @returns the prompt text.
+ */
+function composeSearchPrompt(question, lastTurn) {
+  const guard = [
+    '你是一个答疑助手，只回答上面这一个问题。',
+    '不要接手、继续或推进主会话正在进行的工作，也不要向父会话发送消息。',
+    '先判断现有上下文（问题本身与下面的最后一轮）是否足以回答。',
+    '不足以回答时，调用 answer_search 工具：用关键词检索主会话的段落，可多次换关键词；',
+    '不要使用 session_search / session_event_search 等全局检索工具：它们返回会话列表或整轮记录，而不是主会话段落。',
+    '最多调用 answer_search 3 次；一旦检索到的段落足以回答，就停止检索并直接作答。',
+    '用中文回答（除非问题本身是其他语言）。',
+    '只依据检索返回的原文作答，工具返回的是相关段落而不是整轮对话。',
+    '检索后仍然不足，直接说明缺少什么，不要臆测。',
+    '回答尽量精简：先给结论，再给必要的解释。',
+  ].join('\n')
+  const context = lastTurn === '' ? '' : `\n\n【主会话最后一轮】\n${lastTurn}`
+  return `【问题】\n${question.trim()}${context}\n\n【回答要求】\n${guard}`
+}
+
+
+/**
  * Most recent answered Turn, rendered for the search mode's initial context.
  * @param ctx - Host context.
  * @param parentSessionId - source Session.
