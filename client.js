@@ -928,41 +928,6 @@ window.__ModuleLoader__.load({
         return () => { cancelled = true }
       }, [sortMode, visible.length])
 
-      useEffect(() => {
-        const next = {}
-        const finished = []
-        for (const entry of ordered) {
-          const id = entryIdOf(entry)
-          const detail = detailOf(id)
-          if (detail === undefined || detail === null || typeof detail.running !== 'boolean') continue
-          next[id] = detail.running
-          if (previousRunning.current[id] === true && detail.running === false) finished.push(id)
-        }
-        previousRunning.current = next
-        if (finished.length === 0) return
-        const stamp = Date.now()
-        setDoneAt((previous) => {
-          const merged = { ...previous }
-          for (const id of finished) merged[id] = stamp
-          return merged
-        })
-      }, [ordered])
-
-      useEffect(() => {
-        const timer = window.setInterval(() => {
-          setDoneAt((previous) => {
-            const now = Date.now()
-            let expired = false
-            const next = {}
-            for (const [id, at] of Object.entries(previous)) {
-              if (now - at < 5000) next[id] = at
-              else expired = true
-            }
-            return expired ? next : previous
-          })
-        }, 500)
-        return () => window.clearInterval(timer)
-      }, [])
 
       const sortKeys = {
         recent: (entry) => {
@@ -1001,6 +966,42 @@ window.__ModuleLoader__.load({
           }
           return 0
         })
+
+      useEffect(() => {
+        const next = {}
+        const finished = []
+        for (const entry of ordered) {
+          const id = entryIdOf(entry)
+          const detail = detailOf(id)
+          if (detail === undefined || detail === null || typeof detail.running !== 'boolean') continue
+          next[id] = detail.running
+          if (previousRunning.current[id] === true && detail.running === false) finished.push(id)
+        }
+        previousRunning.current = next
+        if (finished.length === 0) return
+        const stamp = Date.now()
+        setDoneAt((previous) => {
+          const merged = { ...previous }
+          for (const id of finished) merged[id] = stamp
+          return merged
+        })
+      }, [ordered])
+
+      useEffect(() => {
+        const timer = window.setInterval(() => {
+          setDoneAt((previous) => {
+            const now = Date.now()
+            let expired = false
+            const next = {}
+            for (const [id, at] of Object.entries(previous)) {
+              if (now - at < 5000) next[id] = at
+              else expired = true
+            }
+            return expired ? next : previous
+          })
+        }, 500)
+        return () => window.clearInterval(timer)
+      }, [])
 
       // Registry-global archive set: archived children render grayed and
       // non-openable, mirroring the workspace list's own archived semantics.
