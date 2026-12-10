@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto'
 const CREATE_PATH = '/answer-sidebar/create'
 const PROGRESS_PATH = '/answer-sidebar/progress'
 const SYNC_PATH = '/answer-sidebar/sync'
+const RETITLE_PATH = '/answer-sidebar/retitle-probe'
 const MAX_BODY = 1_000_000
 const QUOTE_BUDGET = 3000
 // Digest mode: below the threshold the child gets the record verbatim; above it
@@ -451,11 +452,33 @@ function looksLikeFallbackTitle(title) {
  * @param events - child Session events in seq order.
  * @returns the text, or undefined when the child has not answered yet.
  */
+function messageText(event) {
+  const data = event?.data
+  const content = data?.message?.content ?? data?.content
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map(block => (block !== null && typeof block?.text === 'string' ? block.text : '')).join('')
+}
+
 function firstAnswerText(events) {
   for (const event of events) {
     if (event.type !== 'assistant/message') continue
-    const text = textOfBlocks(event.data?.content).trim()
-    if (text.length >= 40 && !text.startsWith('This is an automatically generated checkpoint')) return text
+    const text = messageText(event).trim()
+    if (text.length >= 10 && !text.startsWith('This is an automatically generated checkpoint')) return text
+  }
+  return undefined
+}
+
+/**
+ * Parent Session named by a child's header record. The snapshot does not
+ * guarantee the header is first, so every record is inspected.
+ * @param events - Session events in seq order.
+ * @returns the parent id, or undefined for a main Session.
+ */
+function parentSessionOf(events) {
+  for (const event of events) {
+    const parent = event?.data?.parentSession ?? event?.parentSession
+    if (typeof parent === 'string' && parent !== '') return parent
   }
   return undefined
 }
@@ -490,7 +513,6 @@ async function retitleFromAnswer(ctx, childSessionId, selection) {
   const controller = ctx.get('sessionController')
   const llm = ctx.get('llm')
   if (query === undefined || controller === undefined || llm === undefined) return
-  if (selection === null || selection === undefined) return
   if (typeof selection.provider !== 'string' || typeof selection.model !== 'string') return
   let events = []
   try {
@@ -499,6 +521,7 @@ async function retitleFromAnswer(ctx, childSessionId, selection) {
   } catch (_unreadable) {
     return
   }
+  if (selection === null || selection === undefined) return
   const current = projectedTitle(events)
   if (current !== undefined && !looksLikeFallbackTitle(current)) return
   const answer = firstAnswerText(events)
@@ -779,12 +802,132 @@ const SETTLEMENT_NOTE = [
   '也不要向用户转述或据此改变回答；只有用户主动问起时才需要解释。',
 ].join('')
 
+
+/**
+ * Diagnostic replay of retitleFromAnswer for one existing child. Reports the
+ * decision step by step instead of only the silent early returns the real path
+ * uses, so a stuck title can be diagnosed without creating another child.
+ * @param ctx - Host context.
+ * @param childSessionId - the answer child to inspect.
+ * @returns per-step trace plus the generated title when reachable.
+ */
+async function probeRetitle(ctx, payload) {
+  const childSessionId = payload.childId
+  const steps = []
+  const note = (step, value) => steps.push({ step, value })
+  const query = ctx.get('sessionQuery')
+  const controller = ctx.get('sessionController')
+  const llm = ctx.get('llm')
+  note('services', {
+    sessionQuery: query !== undefined,
+    sessionController: controller !== undefined,
+    llm: llm !== undefined,
+  })
+  if (query === undefined || controller === undefined || llm === undefined) return { steps }
+  let events = []
+  try {
+    const snapshot = await query.readSession(childSessionId)
+    events = snapshot !== null && snapshot !== undefined && Array.isArray(snapshot.events) ? snapshot.events : []
+  } catch (error) {
+    note('readSession', String(error))
+    return { steps }
+  }
+  note('events', events.length)
+  const parentId = typeof payload.parentId === 'string' ? payload.parentId : undefined
+  note('parent', parentId ?? null)
+  note('firstEventKeys', Object.keys(events[0] ?? {}))
+  const sampleEvent = events.find(event => event.type === 'assistant/message')
+  note('assistantDataKeys', Object.keys(sampleEvent?.data ?? {}))
+  note('answerSample', firstAnswerText(events)?.slice(0, 80) ?? null)
+  const current = projectedTitle(events)
+  note('currentTitle', current ?? null)
+  note('isFallback', current === undefined ? null : looksLikeFallbackTitle(current))
+  const answer = firstAnswerText(events)
+  note('answerLength', answer === undefined ? 0 : answer.length)
+  let selection
+  if (parentId !== undefined) {
+    try {
+      const resolved = await controller.resolveAgent(parentId)
+      selection = resolved?.agent?.modelSelection
+      note('modelSelection', selection ?? null)
+    } catch (error) {
+      note('resolveAgent', String(error))
+    }
+  } else {
+    note('modelSelection', null)
+  }
+  if (selection === undefined || selection === null) return { steps }
+  if (answer === undefined) return { steps }
+  let output = ''
+  try {
+    const stream = llm.stream({
+      provider: selection.provider,
+      model: selection.model,
+      system: TITLE_SYSTEM,
+      messages: [{ role: 'user', content: [{ type: 'text', text: answer.slice(0, 1800) }] }],
+      maxTokens: 64,
+      signal: new AbortController().signal,
+    })
+    for await (const chunk of stream) {
+      if (chunk.type === 'text-delta') output += chunk.text
+    }
+  } catch (error) {
+    note('llm', String(error))
+    return { steps }
+  }
+  note('raw', output)
+  const title = output.split('\n').map(line => line.trim()).find(line => line !== '') ?? ''
+  const cleaned = title
+    .replace(/^[「『]|[」』]$/g, '')
+    .replace(/[。.！!？?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 24)
+  note('cleaned', cleaned)
+  if (cleaned.length < 2) return { steps }
+  if (process.argv.includes('--rename')) {
+    try {
+      const renamed = await controller.rename({ sessionId: childSessionId, title: cleaned })
+      note('renamed', renamed)
+    } catch (error) {
+      note('renameError', String(error))
+    }
+  }
+  return { steps }
+}
+
 /**
  * Register the creation route next to the web carrier.
  * @param ctx - Host context of this plugin row.
  */
 export function apply(ctx) {
   ctx.inject(['webServer', 'agents', 'subagents'], (scoped) => {
+    scoped.effect(() => scoped.webServer.register({
+      kind: 'exact',
+      path: RETITLE_PATH,
+      handler: (request, response) => {
+        if ((request.method ?? 'GET') !== 'POST') {
+          send(response, 405, { ok: false, error: 'method-not-allowed' })
+          return
+        }
+        readBody(request).then(async (text) => {
+          let payload
+          try {
+            payload = JSON.parse(text)
+          } catch {
+            send(response, 400, { ok: false, error: 'invalid-json' })
+            return
+          }
+          try {
+            const result = await probeRetitle(scoped, payload)
+            send(response, 200, { ok: true, ...result })
+          } catch (error) {
+            send(response, 500, { ok: false, error: String(error) })
+          }
+        }, error => send(response, 400, { ok: false, error: String(error) }))
+      },
+    }), 'answer-sidebar: retitle probe')
+
     scoped.effect(() => scoped.webServer.register({
       kind: 'exact',
       path: CREATE_PATH,
