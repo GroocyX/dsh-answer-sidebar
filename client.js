@@ -552,6 +552,8 @@ window.__ModuleLoader__.load({
       }, [])
 
       if (chip === null) return null
+      const chipParent = api === null ? undefined : api.activeSession()
+      if (chipParent !== undefined && api !== null && api.isChildSession(chipParent)) return null
       const transforms = {
         right: 'none',
         left: 'translateX(-100%)',
@@ -650,6 +652,9 @@ window.__ModuleLoader__.load({
         if (api !== null) api.openDraft(sessionId, turn)
       }, [sessionId])
 
+      // A child conversation offers no nesting: the panel would list children
+      // of a child and every span/round number would be meaningless.
+      if (api !== null && api.isChildSession(sessionId)) return null
       const useOfficialTip = PrimitivesTooltip !== null
       const tipText = '答疑：就这一轮开独立子会话'
       const borrowed = peerClassName !== ''
@@ -923,6 +928,9 @@ window.__ModuleLoader__.load({
       const parentCwd = ownSummary !== undefined && typeof ownSummary === 'object' && typeof ownSummary.cwd === 'string'
         ? ownSummary.cwd
         : undefined
+      // Answer children cannot host children of their own.
+      const insideChild = ownSummary !== undefined && ownSummary !== null
+        && (ownSummary.origin === 'subagent' || typeof ownSummary.parentId === 'string')
 
       // Answer children are subagent sessions: the catalog keeps them on the
       // PARENT's `subagentCatalog` projection, not in the global session list
@@ -1475,14 +1483,21 @@ window.__ModuleLoader__.load({
             })),
         // Composer block: one permanent editor owns the bottom of the pane.
         h('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l1)' } },
-          h(DraftEditor, {
-            key: 'composer',
-            sessionId,
-            draft: bucketValue.draft === null ? EMPTY_DRAFT : bucketValue.draft,
-            cwd: parentCwd,
-            onSent,
-            latestTurn: parentTurn,
-          })))
+          insideChild
+            ? h('div', {
+              style: {
+                padding: '12px', fontSize: '13px', lineHeight: 1.6,
+                color: 'var(--dsw-alias-label-secondary)',
+              },
+            }, '这是答疑子会话，不能再在这里创建子会话。需要继续答疑，请回到主会话使用。')
+            : h(DraftEditor, {
+              key: 'composer',
+              sessionId,
+              draft: bucketValue.draft === null ? EMPTY_DRAFT : bucketValue.draft,
+              cwd: parentCwd,
+              onSent,
+              latestTurn: parentTurn,
+            })))
     }
 
     /**
@@ -1617,6 +1632,20 @@ window.__ModuleLoader__.load({
               // No session list yet.
             }
             return undefined
+          },
+          /** Whether a Session is itself an answer child (no nesting allowed). */
+          isChildSession(sessionId) {
+            if (typeof sessionId !== 'string') return false
+            try {
+              const snapshot = ctx.sessions.list.getSnapshot()
+              const byId = snapshot === null || snapshot === undefined ? undefined : snapshot.byId
+              if (byId === undefined || byId === null) return false
+              const summary = byId[sessionId]
+              if (summary === null || summary === undefined) return false
+              return summary.origin === 'subagent' || typeof summary.parentId === 'string'
+            } catch (_unavailable) {
+              return false
+            }
           },
           /** Retain a Session for the panel's embedded conversation. */
           retain(sessionId) {

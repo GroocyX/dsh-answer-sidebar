@@ -695,6 +695,11 @@ async function startAnswerChild(ctx, request) {
   if (parent === undefined) {
     throw new Error('主会话当前不是活动状态，无法创建答疑子会话')
   }
+  // No nesting: a child's Turns are the answer prompt, not the main conversation,
+  // so spans, sync and "补全历史" would all be meaningless one level down.
+  if (parent.session?.header?.origin === 'subagent') {
+    throw new Error('答疑子会话内不能再创建子会话；请回到主会话使用')
+  }
 
   const mode = request.mode === 'full'
     ? 'full'
