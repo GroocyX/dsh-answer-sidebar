@@ -427,6 +427,115 @@ async function summarizeText(ctx, selection, text) {
 }
 
 /**
+ * Titles the Host derives from the first human message fall back to a raw prefix
+ * whenever that message is large (a digest prompt easily exceeds
+ * session-title-llm's 4096-byte input budget). Those prefixes are recognisable,
+ * so a fallback title — and only a fallback title — may be replaced.
+ */
+const FALLBACK_TITLE = /^(【问题】|【主会话|你是一个答疑助手|解释下面这段内容|你在 Windows 上)/
+
+/**
+ * Whether a projected title is the deterministic prefix fallback rather than a
+ * model summary the user may already be happy with.
+ * @param title - current projected title.
+ * @returns true when the title looks machine-truncated from the prompt.
+ */
+function looksLikeFallbackTitle(title) {
+  return FALLBACK_TITLE.test(title.trim())
+}
+
+/**
+ * First substantive assistant paragraph of a child Session: the material the
+ * title should describe, so quote, digest and full-inherit children are named
+ * the same way instead of after their (possibly huge) prompt.
+ * @param events - child Session events in seq order.
+ * @returns the text, or undefined when the child has not answered yet.
+ */
+function firstAnswerText(events) {
+  for (const event of events) {
+    if (event.type !== 'assistant/message') continue
+    const text = textOfBlocks(event.data?.content).trim()
+    if (text.length >= 40 && !text.startsWith('This is an automatically generated checkpoint')) return text
+  }
+  return undefined
+}
+
+/**
+ * Latest projected title of a Session.
+ * @param events - Session events in seq order.
+ * @returns the title, or undefined before the Host projects one.
+ */
+function projectedTitle(events) {
+  let title
+  for (const event of events) {
+    if (event.type === 'session/title' && typeof event.data?.title === 'string') title = event.data.title
+  }
+  return title
+}
+
+const TITLE_SYSTEM = [
+  '你是一个会话标题生成器。根据给定的答疑内容生成标题。',
+  '要求：不超过 20 个汉字（可含少量英文/数字），概括主题而不是复述提问方式；',
+  '只输出标题本身，不要引号、句号、书名号、解释或前缀。',
+].join('\n')
+
+/**
+ * Replace a fallback title with a summary of the child own answer.
+ * @param ctx - Host context with sessionQuery, llm and sessionController.
+ * @param childSessionId - the answer child.
+ * @param selection - parent model route, provider and model ids.
+ */
+async function retitleFromAnswer(ctx, childSessionId, selection) {
+  const query = ctx.get('sessionQuery')
+  const controller = ctx.get('sessionController')
+  const llm = ctx.get('llm')
+  if (query === undefined || controller === undefined || llm === undefined) return
+  if (selection === null || selection === undefined) return
+  if (typeof selection.provider !== 'string' || typeof selection.model !== 'string') return
+  let events = []
+  try {
+    const snapshot = await query.readSession(childSessionId)
+    events = snapshot !== null && snapshot !== undefined && Array.isArray(snapshot.events) ? snapshot.events : []
+  } catch (_unreadable) {
+    return
+  }
+  const current = projectedTitle(events)
+  if (current !== undefined && !looksLikeFallbackTitle(current)) return
+  const answer = firstAnswerText(events)
+  if (answer === undefined) return
+  let output = ''
+  try {
+    const stream = llm.stream({
+      provider: selection.provider,
+      model: selection.model,
+      system: TITLE_SYSTEM,
+      messages: [{ role: 'user', content: [{ type: 'text', text: answer.slice(0, 1800) }] }],
+      maxTokens: 64,
+      signal: new AbortController().signal,
+    })
+    for await (const chunk of stream) {
+      if (chunk.type === 'text-delta') output += chunk.text
+    }
+  } catch (_failed) {
+    return
+  }
+  const title = output.split('\n').map(line => line.trim()).find(line => line !== '') ?? ''
+  const cleaned = title
+    .replace(/^[「『]|[」』]$/g, '')
+    .replace(/[。.！!？?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 24)
+  if (cleaned.length < 2) return
+  try {
+    await controller.rename({ sessionId: childSessionId, title: cleaned })
+  } catch (_rejected) {
+    // A rejected title must never break creation.
+  }
+}
+
+
+/**
  * Build the context a digest child receives: the whole answered history when it
  * is small, otherwise a hierarchical summary of it.
  * @param ctx - Host context.
@@ -647,7 +756,11 @@ async function startAnswerChild(ctx, request) {
   // prompt-side settlement note is what keeps the parent model from misreading
   // those records.
   activation.result.then(
-    () => undefined,
+    () => {
+      // Titles derived from the prompt degenerate for large digests; naming the
+      // child after its answer keeps every context mode consistent.
+      void retitleFromAnswer(scoped, childId, parent.modelSelection).catch(() => undefined)
+    },
     () => undefined,
   ).finally(() => {
     void Promise.resolve(activation.dispose()).catch(() => undefined)
