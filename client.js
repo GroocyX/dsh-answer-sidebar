@@ -1586,12 +1586,17 @@ window.__ModuleLoader__.load({
           },
           setDraftTurn(parentId, turn) {
             const current = bucket(parentId)
-            if (current.draft === null || current.draft === undefined) return
+            // The permanent composer renders EMPTY_DRAFT when the bucket holds no
+            // draft, so selecting a Turn used to return here and the label stayed
+            // on "最近一轮" while creation quoted the newest Turn anyway.
+            const base = current.draft === null || current.draft === undefined
+              ? { turn: null, mode: 'quote', text: '', quote: '', selection: '', at: Date.now() }
+              : current.draft
             setDraft(parentId, {
-              ...current.draft,
+              ...base,
               turn: typeof turn === 'number' ? turn : null,
               mode: 'quote',
-              at: current.draft.at,
+              at: base.at,
             })
           },
           /** The Session the main view currently shows, for entries without one. */
