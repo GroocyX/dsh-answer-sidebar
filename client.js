@@ -928,6 +928,42 @@ window.__ModuleLoader__.load({
         return () => { cancelled = true }
       }, [sortMode, visible.length])
 
+      useEffect(() => {
+        const next = {}
+        const finished = []
+        for (const entry of ordered) {
+          const id = entryIdOf(entry)
+          const detail = detailOf(id)
+          if (detail === undefined || detail === null || typeof detail.running !== 'boolean') continue
+          next[id] = detail.running
+          if (previousRunning.current[id] === true && detail.running === false) finished.push(id)
+        }
+        previousRunning.current = next
+        if (finished.length === 0) return
+        const stamp = Date.now()
+        setDoneAt((previous) => {
+          const merged = { ...previous }
+          for (const id of finished) merged[id] = stamp
+          return merged
+        })
+      }, [ordered])
+
+      useEffect(() => {
+        const timer = window.setInterval(() => {
+          setDoneAt((previous) => {
+            const now = Date.now()
+            let expired = false
+            const next = {}
+            for (const [id, at] of Object.entries(previous)) {
+              if (now - at < 5000) next[id] = at
+              else expired = true
+            }
+            return expired ? next : previous
+          })
+        }, 500)
+        return () => window.clearInterval(timer)
+      }, [])
+
       const sortKeys = {
         recent: (entry) => {
           const id = entryIdOf(entry)
@@ -1018,6 +1054,9 @@ window.__ModuleLoader__.load({
       // childId -> first Turn of the batch that failed, so the next 同步 resumes
       // there instead of re-sending batches this run already delivered.
       const [resumeAt, setResumeAt] = useState({})
+      // childId -> completion timestamp, shown for five seconds after a run ends.
+      const [doneAt, setDoneAt] = useState({})
+      const previousRunning = useRef({})
       const [flashById, setFlashById] = useState({})
       const [confirmFull, setConfirmFull] = useState(null)
       const [confirmLeft, setConfirmLeft] = useState(0)
@@ -1296,7 +1335,7 @@ window.__ModuleLoader__.load({
                       : null,
                     (canRepair || runningKind === 'repair')
                       ? h('button', {
-                        type: 'button', className: confirmFull === id ? BTN_WARN : BTN,
+                        type: 'button', className: confirmFull === id ? BTN_WARN + ' dsh-answer-chip-on' : BTN_WARN,
                         title: '只补齐历史：从第 1 轮重发到该子会话已有的终点（1 ~ y），不会把主会话后来的轮次带进来',
                         onClick: () => {
                           if (confirmFull === id) {
@@ -1351,7 +1390,17 @@ window.__ModuleLoader__.load({
                       strokeDasharray: '42 14',
                       strokeLinecap: 'round',
                     })))
-                    : null))
+                    : (doneAt[id] !== undefined && Date.now() - doneAt[id] < 5000
+                      ? h('span', {
+                        style: {
+                          marginLeft: 'auto',
+                          fontSize: '13px',
+                          whiteSpace: 'nowrap',
+                          color: 'var(--dsw-alias-state-success-primary)',
+                        },
+                        title: '该子会话刚刚完成',
+                      }, '已完成')
+                      : null)))
               return h('div', { key: id, style: archived ? { ...rowWrapStyle, opacity: 0.55 } : rowWrapStyle }, rowTop, rowBottom)
             })),
         // Composer block: one permanent editor owns the bottom of the pane.
