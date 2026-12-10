@@ -18,7 +18,6 @@ import { randomUUID } from 'node:crypto'
 const CREATE_PATH = '/answer-sidebar/create'
 const PROGRESS_PATH = '/answer-sidebar/progress'
 const SYNC_PATH = '/answer-sidebar/sync'
-const RETITLE_PATH = '/answer-sidebar/retitle-probe'
 const MAX_BODY = 1_000_000
 const QUOTE_BUDGET = 3000
 // Digest mode: below the threshold the child gets the record verbatim; above it
@@ -428,135 +427,46 @@ async function summarizeText(ctx, selection, text) {
 }
 
 /**
- * Titles the Host derives from the first human message fall back to a raw prefix
- * whenever that message is large (a digest prompt easily exceeds
- * session-title-llm's 4096-byte input budget). Those prefixes are recognisable,
- * so a fallback title — and only a fallback title — may be replaced.
+ * The chip prefill is a fixed instruction wrapper; the useful part is the text
+ * after it, which is what the user actually asked about.
  */
-const FALLBACK_TITLE = /^(【问题】|【主会话|你是一个答疑助手|解释下面这段内容|你在 Windows 上)/
+const CHIP_PREFIX = /^解释下面这段内容[，,：:]\s*(先给结论[，,]\s*再解释关键概念[：:])?\s*/
 
 /**
- * Whether a projected title is the deterministic prefix fallback rather than a
- * model summary the user may already be happy with.
- * @param title - current projected title.
- * @returns true when the title looks machine-truncated from the prompt.
+ * Title for an answer child: the user's own question, minus the chip wrapper and
+ * terminal punctuation. The Host's own derivation gives up on large digest
+ * prompts and falls back to "【问题】 … 【主会话记录", so naming the child here is
+ * both shorter and stable.
+ * @param question - the question the child was created with.
+ * @returns the title to apply, or an empty string when nothing usable remains.
  */
-function looksLikeFallbackTitle(title) {
-  return FALLBACK_TITLE.test(title.trim())
-}
-
-/**
- * First substantive assistant paragraph of a child Session: the material the
- * title should describe, so quote, digest and full-inherit children are named
- * the same way instead of after their (possibly huge) prompt.
- * @param events - child Session events in seq order.
- * @returns the text, or undefined when the child has not answered yet.
- */
-function messageText(event) {
-  const data = event?.data
-  const content = data?.message?.content ?? data?.content
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content.map(block => (block !== null && typeof block?.text === 'string' ? block.text : '')).join('')
-}
-
-function firstAnswerText(events) {
-  for (const event of events) {
-    if (event.type !== 'assistant/message') continue
-    const text = messageText(event).trim()
-    if (text.length >= 10 && !text.startsWith('This is an automatically generated checkpoint')) return text
-  }
-  return undefined
-}
-
-/**
- * Parent Session named by a child's header record. The snapshot does not
- * guarantee the header is first, so every record is inspected.
- * @param events - Session events in seq order.
- * @returns the parent id, or undefined for a main Session.
- */
-function parentSessionOf(events) {
-  for (const event of events) {
-    const parent = event?.data?.parentSession ?? event?.parentSession
-    if (typeof parent === 'string' && parent !== '') return parent
-  }
-  return undefined
-}
-
-/**
- * Latest projected title of a Session.
- * @param events - Session events in seq order.
- * @returns the title, or undefined before the Host projects one.
- */
-function projectedTitle(events) {
-  let title
-  for (const event of events) {
-    if (event.type === 'session/title' && typeof event.data?.title === 'string') title = event.data.title
-  }
-  return title
-}
-
-const TITLE_SYSTEM = [
-  '你是一个会话标题生成器。根据给定的答疑内容生成标题。',
-  '要求：不超过 20 个汉字（可含少量英文/数字），概括主题而不是复述提问方式；',
-  '只输出标题本身，不要引号、句号、书名号、解释或前缀。',
-].join('\n')
-
-/**
- * Replace a fallback title with a summary of the child own answer.
- * @param ctx - Host context with sessionQuery, llm and sessionController.
- * @param childSessionId - the answer child.
- * @param selection - parent model route, provider and model ids.
- */
-async function retitleFromAnswer(ctx, childSessionId, selection) {
-  const query = ctx.get('sessionQuery')
-  const controller = ctx.get('sessionController')
-  const llm = ctx.get('llm')
-  if (query === undefined || controller === undefined || llm === undefined) return
-  if (typeof selection.provider !== 'string' || typeof selection.model !== 'string') return
-  let events = []
-  try {
-    const snapshot = await query.readSession(childSessionId)
-    events = snapshot !== null && snapshot !== undefined && Array.isArray(snapshot.events) ? snapshot.events : []
-  } catch (_unreadable) {
-    return
-  }
-  if (selection === null || selection === undefined) return
-  const current = projectedTitle(events)
-  if (current !== undefined && !looksLikeFallbackTitle(current)) return
-  const answer = firstAnswerText(events)
-  if (answer === undefined) return
-  let output = ''
-  try {
-    const stream = llm.stream({
-      provider: selection.provider,
-      model: selection.model,
-      system: TITLE_SYSTEM,
-      messages: [{ role: 'user', content: [{ type: 'text', text: answer.slice(0, 1800) }] }],
-      maxTokens: 64,
-      signal: new AbortController().signal,
-    })
-    for await (const chunk of stream) {
-      if (chunk.type === 'text-delta') output += chunk.text
-    }
-  } catch (_failed) {
-    return
-  }
-  const title = output.split('\n').map(line => line.trim()).find(line => line !== '') ?? ''
-  const cleaned = title
-    .replace(/^[「『]|[」』]$/g, '')
-    .replace(/[。.！!？?]+$/g, '')
+function titleFromQuestion(question) {
+  if (typeof question !== 'string') return ''
+  const stripped = question
+    .replace(CHIP_PREFIX, '')
     .replace(/\s+/g, ' ')
+    .replace(/[。.！!？?；;，,]+$/u, '')
     .trim()
-    .slice(0, 24)
-  if (cleaned.length < 2) return
-  try {
-    await controller.rename({ sessionId: childSessionId, title: cleaned })
-  } catch (_rejected) {
-    // A rejected title must never break creation.
-  }
+  return stripped.slice(0, 24)
 }
 
+/**
+ * Apply an explicit title to a freshly created child. A failure is silent: the
+ * Host fallback title is still better than failing the creation.
+ * @param ctx - Host context with sessionController.
+ * @param childSessionId - the answer child.
+ * @param title - title derived from the question.
+ */
+async function applyChildTitle(ctx, childSessionId, title) {
+  const controller = ctx.get('sessionController')
+  if (controller === undefined) return
+  if (title === '') return
+  try {
+    await controller.rename({ sessionId: childSessionId, title })
+  } catch (_rejected) {
+    // Keep the Host fallback rather than blocking creation.
+  }
+}
 
 /**
  * Build the context a digest child receives: the whole answered history when it
@@ -780,9 +690,9 @@ async function startAnswerChild(ctx, request) {
   // those records.
   activation.result.then(
     () => {
-      // Titles derived from the prompt degenerate for large digests; naming the
-      // child after its answer keeps every context mode consistent.
-      void retitleFromAnswer(ctx, childId, parent.modelSelection).catch(() => undefined)
+      // The Host title derivation gives up on large digest prompts; name the child
+      // after the question instead so every context mode reads the same.
+      void applyChildTitle(ctx, childId, titleFromQuestion(request.question))
     },
     () => undefined,
   ).finally(() => {
@@ -804,130 +714,11 @@ const SETTLEMENT_NOTE = [
 
 
 /**
- * Diagnostic replay of retitleFromAnswer for one existing child. Reports the
- * decision step by step instead of only the silent early returns the real path
- * uses, so a stuck title can be diagnosed without creating another child.
- * @param ctx - Host context.
- * @param childSessionId - the answer child to inspect.
- * @returns per-step trace plus the generated title when reachable.
- */
-async function probeRetitle(ctx, payload) {
-  const childSessionId = payload.childId
-  const steps = []
-  const note = (step, value) => steps.push({ step, value })
-  const query = ctx.get('sessionQuery')
-  const controller = ctx.get('sessionController')
-  const llm = ctx.get('llm')
-  note('services', {
-    sessionQuery: query !== undefined,
-    sessionController: controller !== undefined,
-    llm: llm !== undefined,
-  })
-  if (query === undefined || controller === undefined || llm === undefined) return { steps }
-  let events = []
-  try {
-    const snapshot = await query.readSession(childSessionId)
-    events = snapshot !== null && snapshot !== undefined && Array.isArray(snapshot.events) ? snapshot.events : []
-  } catch (error) {
-    note('readSession', String(error))
-    return { steps }
-  }
-  note('events', events.length)
-  const parentId = typeof payload.parentId === 'string' ? payload.parentId : undefined
-  note('parent', parentId ?? null)
-  note('firstEventKeys', Object.keys(events[0] ?? {}))
-  const sampleEvent = events.find(event => event.type === 'assistant/message')
-  note('assistantDataKeys', Object.keys(sampleEvent?.data ?? {}))
-  note('answerSample', firstAnswerText(events)?.slice(0, 80) ?? null)
-  const current = projectedTitle(events)
-  note('currentTitle', current ?? null)
-  note('isFallback', current === undefined ? null : looksLikeFallbackTitle(current))
-  const answer = firstAnswerText(events)
-  note('answerLength', answer === undefined ? 0 : answer.length)
-  let selection
-  if (parentId !== undefined) {
-    try {
-      const resolved = await controller.resolveAgent(parentId)
-      selection = resolved?.agent?.modelSelection
-      note('modelSelection', selection ?? null)
-    } catch (error) {
-      note('resolveAgent', String(error))
-    }
-  } else {
-    note('modelSelection', null)
-  }
-  if (selection === undefined || selection === null) return { steps }
-  if (answer === undefined) return { steps }
-  let output = ''
-  try {
-    const stream = llm.stream({
-      provider: selection.provider,
-      model: selection.model,
-      system: TITLE_SYSTEM,
-      messages: [{ role: 'user', content: [{ type: 'text', text: answer.slice(0, 1800) }] }],
-      maxTokens: 64,
-      signal: new AbortController().signal,
-    })
-    for await (const chunk of stream) {
-      if (chunk.type === 'text-delta') output += chunk.text
-    }
-  } catch (error) {
-    note('llm', String(error))
-    return { steps }
-  }
-  note('raw', output)
-  const title = output.split('\n').map(line => line.trim()).find(line => line !== '') ?? ''
-  const cleaned = title
-    .replace(/^[「『]|[」』]$/g, '')
-    .replace(/[。.！!？?]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 24)
-  note('cleaned', cleaned)
-  if (cleaned.length < 2) return { steps }
-  if (process.argv.includes('--rename')) {
-    try {
-      const renamed = await controller.rename({ sessionId: childSessionId, title: cleaned })
-      note('renamed', renamed)
-    } catch (error) {
-      note('renameError', String(error))
-    }
-  }
-  return { steps }
-}
-
-/**
  * Register the creation route next to the web carrier.
  * @param ctx - Host context of this plugin row.
  */
 export function apply(ctx) {
   ctx.inject(['webServer', 'agents', 'subagents'], (scoped) => {
-    scoped.effect(() => scoped.webServer.register({
-      kind: 'exact',
-      path: RETITLE_PATH,
-      handler: (request, response) => {
-        if ((request.method ?? 'GET') !== 'POST') {
-          send(response, 405, { ok: false, error: 'method-not-allowed' })
-          return
-        }
-        readBody(request).then(async (text) => {
-          let payload
-          try {
-            payload = JSON.parse(text)
-          } catch {
-            send(response, 400, { ok: false, error: 'invalid-json' })
-            return
-          }
-          try {
-            const result = await probeRetitle(scoped, payload)
-            send(response, 200, { ok: true, ...result })
-          } catch (error) {
-            send(response, 500, { ok: false, error: String(error) })
-          }
-        }, error => send(response, 400, { ok: false, error: String(error) }))
-      },
-    }), 'answer-sidebar: retitle probe')
-
     scoped.effect(() => scoped.webServer.register({
       kind: 'exact',
       path: CREATE_PATH,
