@@ -79,6 +79,7 @@
 | 0.33.3 | 2026-12-10 | 修首屏空窗：进面板时「同步」按钮与「最新 N 轮」要等进度接口返回才出现。现在把父会话轮次按 sessionId 缓存在 localStorage（键 dsh-answer-sidebar:parentturn:v1），首帧用缓存渲染，数据回来后再静默刷新 |
 | 0.33.4 | 2026-12-10 | 面板增「进行中」指示：正在运行的子会话在第二行右侧显示脉冲圆点 + 进行中，取 SessionSummary.running；同步/补全的进度文字优先，二者不并存；支持 prefers-reduced-motion |
 | 0.33.5 | 2026-12-10 | 运行指示改为旋转圆环（内联 SVG，14px，spin 1s linear 无限），对齐宿主 IconLoadingOutlineRegular 的观感；不再显示「进行中」文字，保留 aria-label 与 tooltip；prefers-reduced-motion 下停转 |
+| 0.34.0 | 2026-12-10 | 收口：①运行圆环放大到 18px；②运行结束显示绿色「已完成」5 秒后消失（用 useRef 记录上一帧 running，仅 true→false 触发）；③「补全历史」改琥珀色；④修 TDZ（效应器移到 ordered 之后）；⑤首帧过滤已删子会话（children 缓存 + 24h TTL） |
 
 ## 复用原则（硬规则）
 

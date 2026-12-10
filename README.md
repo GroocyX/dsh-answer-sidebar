@@ -6,7 +6,7 @@ answer arrives in a small right-sidebar window instead of the main context. Sub-
 persist, can be synced with later turns, re-opened from the main view, and archived
 without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
-**状态**：v0.33.5（开发中）。下文描述的能力与限制均按当前源码核对。
+**状态**：v0.34.0（开发中）。下文描述的能力与限制均按当前源码核对。
 
 ## 一句话定位
 
