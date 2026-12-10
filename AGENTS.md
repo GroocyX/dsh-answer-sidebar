@@ -35,3 +35,56 @@
 - 交互态截图只能人工触发：策略禁止 agent 驱动 DSH 自身窗口，浏览器通道也禁止访问 DSH 地址。
   agent 只负责按窗口坐标裁剪与落盘。
 - `package.json` 的 `name` 是插件标识，发布后不要改名，否则已安装用户失去升级路径。
+
+## 回退与提交（git 作为回退手段）
+
+**原则：git 是回退手段，按「可运行节点」提交；不做逐行提交，也不每次提交都升版本。**
+
+### 提交条件（两条同时满足）
+
+1. `node --check index.js && node --check client.js` 通过；
+2. 该提交能描述一项**可观察的行为变化**。
+
+半成品不进 `main`：客户端 HMR 会把半成品立刻加载进正在运行的页面，提交它等于存档一个 bug。
+
+### 三层密度
+
+| 层次 | 密度 | 说明 |
+|---|---|---|
+| commit | 密 | 每个可运行节点一次 |
+| tag | 中 | 只在用户确认可用时打 |
+| Release | 疏 | 里程碑，汇总期间的 tag |
+
+### 按改动类型的节奏
+
+| 改动 | 提交时机 | tag |
+|---|---|---|
+| 客户端 UI/文案/样式 | HMR 观察一次后 commit | 攒到版本 |
+| 宿主 `index.js` | `node --check` → commit → 重装 → **重启**验证 | 验证通过后 |
+| 高风险重构（同步协议、标题生成、pre-step 闸） | 先 commit 基线 → 分支开发 → 合 main | 单独 tag |
+| 一次性探针/诊断路由 | 不进 `main`（或提交后立刻删） | 否 |
+
+### 回退操作
+
+| 场景 | 操作 |
+|---|---|
+| 客户端、未提交 | `git checkout -- client.js`（HMR 自动生效） |
+| 客户端、已提交 | `git revert <sha>`（HMR 自动生效） |
+| 宿主、已提交 | `git revert <sha>` → `remove_bundle` + `install_bundle` → **重启 DSH** |
+| 大回退到确认可用版本 | commit/stash 当前改动 → `git reset --hard <tag>` → 重装 → 重启 |
+
+- **已 push 之后用 `git revert`，不要 `reset --hard`**（后者要 force push，远端历史与 CI 会断线）；
+- 只有「本地未推、确定丢弃」才用 `reset --hard`；
+- **每次 `install_bundle` 之前必须 commit**，保证装进 profile 的代码永远对应一个可回退点。
+
+### git 兜不住的部分（仍走原有边界流程）
+
+- `~/.dsh/profiles/*/package.json`、`workspace.json`、`~/.dsh/AGENTS.md`（不在仓库内；BOM 会导致工作区加载失败）；
+- 会话/子会话日志、localStorage（x/y 覆盖区间、排序偏好、children 缓存）；
+- 已安装 bundle 与运行中的宿主进程：**回退代码后必须重装 + 重启**，重装不会重载已运行的宿主模块。
+
+### 推送前检查
+
+- `git grep "ghp_\\|sk-"` 查 token 形态；
+- `.gitignore` 覆盖 `*.token`、`.env`、`.probe/`；
+- 若 CI 是 push 触发，改成 tags/PR 触发，避免 Actions 记录膨胀。
