@@ -720,7 +720,7 @@ async function startAnswerChild(ctx, request) {
   ).finally(() => {
     void Promise.resolve(activation.dispose()).catch(() => undefined)
   })
-  return { sessionId: childId, turn: effectiveTurn }
+  return { sessionId: childId, turn: effectiveTurn, titled: titledEarly, title: desiredTitle }
 }
 
 /**
@@ -759,7 +759,7 @@ export function apply(ctx) {
           }
           try {
             const created = await startAnswerChild(scoped, payload)
-            send(response, 200, { ok: true, sessionId: created.sessionId, turn: created.turn })
+            send(response, 200, { ok: true, sessionId: created.sessionId, turn: created.turn, titled: created.titled, title: created.title })
           } catch (error) {
             send(response, 500, { ok: false, error: String(error) })
           }
