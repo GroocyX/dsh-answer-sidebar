@@ -458,13 +458,32 @@ function titleFromQuestion(question) {
  * @param title - title derived from the question.
  */
 async function applyChildTitle(ctx, childSessionId, title) {
+  if (title === '') return false
+  // Preferred path: append the user title straight to the live Session. Going
+  // through sessionController would resolve/resume the Agent first, which can be
+  // refused while the child's first turn still owns the writer.
+  const titles = ctx.get('sessionTitle')
+  const agent = ctx.get('sessions')?.get?.(childSessionId)
+  if (titles !== undefined && agent !== undefined && agent !== null) {
+    try {
+      const accepted = titles.rename(agent.session, title)
+      ctx.logger?.info?.(`[answer-sidebar] titled ${childSessionId} -> "${accepted?.title ?? title}"`)
+      return true
+    } catch (error) {
+      ctx.logger?.warn?.(`[answer-sidebar] direct rename failed for ${childSessionId}: ${String(error)}`)
+    }
+  } else {
+    ctx.logger?.warn?.(`[answer-sidebar] direct rename unavailable for ${childSessionId} (titles=${titles !== undefined}, agent=${agent !== undefined && agent !== null})`)
+  }
   const controller = ctx.get('sessionController')
-  if (controller === undefined) return
-  if (title === '') return
+  if (controller === undefined) return false
   try {
-    await controller.rename({ sessionId: childSessionId, title })
-  } catch (_rejected) {
-    // Keep the Host fallback rather than blocking creation.
+    const renamed = await controller.rename({ sessionId: childSessionId, title })
+    ctx.logger?.info?.(`[answer-sidebar] renamed ${childSessionId} to "${renamed?.title ?? title}"`)
+    return true
+  } catch (error) {
+    ctx.logger?.warn?.(`[answer-sidebar] controller rename failed for ${childSessionId}: ${String(error)}`)
+    return false
   }
 }
 
@@ -683,6 +702,8 @@ async function startAnswerChild(ctx, request) {
   })
 
   const childId = activation.childId
+  const desiredTitle = titleFromQuestion(request.question)
+  const titledEarly = await applyChildTitle(ctx, childId, desiredTitle)
   // Holding the activation past settlement buys nothing: the Host removes its
   // own residency when the run settles (manager.ts:1102), so a later follow-up
   // always takes the restore path with the default `parent` delivery. The
@@ -691,8 +712,9 @@ async function startAnswerChild(ctx, request) {
   activation.result.then(
     () => {
       // The Host title derivation gives up on large digest prompts; name the child
-      // after the question instead so every context mode reads the same.
-      void applyChildTitle(ctx, childId, titleFromQuestion(request.question))
+      // after the question instead so every context mode reads the same. A second
+      // attempt only happens when the first one was rejected.
+      if (!titledEarly) void applyChildTitle(ctx, childId, desiredTitle)
     },
     () => undefined,
   ).finally(() => {
