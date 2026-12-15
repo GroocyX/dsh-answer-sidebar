@@ -406,7 +406,8 @@ sequenceDiagram
 | `answer-sidebar.conversation` | `ConversationHost` | 用 `conversation.content` factory 内嵌子会话对话 | `client.js:1584-1586`、`client.js:549-555` |
 | `sidebar.right.pane.tab.title` | `TabTitle` | tab 标题「答疑」 | `client.js:1588-1590` |
 | `shell.overlay` | `SelectionEntry` | 划选浮层，`order: 60` | `client.js:1592-1594` |
-| `conversation.session.header.actions.subagent.footer` | `ArchivedHint` | 官方子智能体弹层底部的归档提示 | `client.js:1596-1600` |
+
+> DSH 0.3.0 起槽位改为严格声明制，且官方移除了 `conversation.session.header.actions.subagent.footer`；该注册已删除（向未声明槽位注册会抛错并回滚整个客户端插件）。其余槽位在 0.3.0-rc.2 仍存在。
 
 关键约束：**声明子槽时必须在注册对象里带 `children`**（`client.js:1581`），否则 tab 主体拿不到 `renderSlot` 与 `SessionProvider`（`PROGRESS.md:23`）。
 

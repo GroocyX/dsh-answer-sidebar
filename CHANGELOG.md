@@ -4,6 +4,15 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)（SemVer）：`0.x` 阶段次版本号对应功能，修订号对应修复。带「含 …」的条目表示把若干细碎补丁合并到该功能版本下叙述。
 
+## [0.36.0] - 2026-12-15
+
+- **适配 DSH 0.3.0-rc.2**。
+  - `engines.dsh` 改为 `^0.2.2 || >=0.3.0-rc.2 <0.4.0-0`（显式带预发布下界）。DSH 的兼容性预检使用 `semver.satisfies(..., { includePrerelease: true })`，实测 `0.2.2`、`0.3.0-rc.2`、`0.3.0` 通过。
+  - 删除对已移除槽位 `conversation.session.header.actions.subagent.footer` 的注册。0.3.0 的槽位改为严格声明制，向未声明槽位注册会抛错并回滚整个客户端插件（侧栏 tab、划选胶囊、动作行按钮一起消失）。旧版子代理页底部的归档提示随之取消。
+  - 修复 UI 创建时 `search` 模式被映射成 `quote` 的问题：`quote / digest / full / search` 现原样透传，并带正确标签 `答疑 · 自动搜索`。
+- **文档**：README 新增「环境要求」表（`engines.dsh`、已验证版本、0.3.0 差异）；修正「宿主改动必须重启」的说明；`docs/ARCHITECTURE.md` 槽位表移除失效槽位；`docs/DEVELOPMENT.md` 更新运行环境。
+- **已知差异（0.3.0）**：`tools.register` 不再接受 `when` 条件，`answer_search` 会对所有会话可见；`execute` 仍只放行答疑子会话，非子会话调用返回错误。
+
 ## [0.35.5] - 2026-12-10
 
 - **修复**：创建接口把客户端错误也报成 500。现在「子会话内不能再建子会话」「parentSessionId 缺失」「question 为空」「主会话非活动」统一返回 **400**，错误文案去掉 `Error:` 前缀；真正的异常仍为 500。

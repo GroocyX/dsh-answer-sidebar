@@ -86,6 +86,7 @@
 | 0.35.3 | 2026-12-10 | 标题改为宿主摘要优先：创建后最多等 6 秒，provider 给出非前缀标题就保留，否则用问题兜底，结算再检查一次；实测 quote→「自动搜索模式原理与边界条件」，digest→「标题兜底验证」。补宿主同步守卫（search 子会话 `/sync` → 409 `search-mode`，按登记 + 目录标签双重识别） |
 | 0.35.4 | 2026-12-10 | 禁止嵌套：宿主对「以子会话为父」的 `/create` 拒绝（读 `header.origin`，不依赖内存登记）；客户端在子会话里隐藏动作行按钮与划选胶囊，面板输入区换为提示。实测：主→子成功，子→孙被拒。已知可改进：拒绝当前返回 500，应改 400 |
 | 0.35.5 | 2026-12-10 | 创建接口错误分级：客户端错误（嵌套/缺参数/主会话非活动）→ 400，错误文案去 `Error:` 前缀；异常仍 500。实测：主会话创建 200，子会话→孙会话 400 |
+| 0.36.0 | 2026-12-15 | 适配 DSH 0.3.0-rc.2：①`engines.dsh` 改为 `^0.2.2 || >=0.3.0-rc.2 <0.4.0-0`（DSH 预检用 includePrerelease）；②删掉已移除槽位 `conversation.session.header.actions.subagent.footer` 的注册（严格槽位制下会抛错回滚整个客户端插件）；③修复 UI 创建时 search 模式被降级为 quote；④根因排查教训：`dsh-market` 的 `state.json` `disabled` 名单会在启动时强制关插件（`plugin kept off`），与 `plugin_manager` 状态是两回事；⑤2026-12-15 实际加载验证：宿主 apply-end 与客户端 apply-end 均通过。遗留：0.3.0 `tools.register` 无 `when`，`answer_search` 全局可见（execute 拒非子会话） |
 
 ## 复用原则（硬规则）
 

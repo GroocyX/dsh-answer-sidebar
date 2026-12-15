@@ -8,7 +8,7 @@
 
 | 项 | 值 | 来源 |
 |---|---|---|
-| 运行环境 | DSH Desktop 0.2.2-rc.5 | `PROGRESS.md:129` |
+| 运行环境 | DSH Desktop `0.3.0-rc.2`（适配前为 `0.2.2-rc.5`）；要求见 `package.json` 的 `engines.dsh` | `PROGRESS.md` |
 | profile | `desktop` | `PROGRESS.md:129` |
 | 安装方式 | 以本地路径 `plugin_manager install_bundle` 安装 | `PROGRESS.md:3` |
 | 宿主服务依赖 | `webServer`、`agents`、`subagents` | `index.js:670` |

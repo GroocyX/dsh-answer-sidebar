@@ -28,6 +28,13 @@
 - 轮次判据统一为「助手有正文」；划选定位优先读 DOM `data-chat-turn`，文字匹配只作兜底。
 - 答疑子会话**不允许再嵌套**：子会话的「轮」是投递的问题与回答，不是主会话对话轮，嵌套会让轮数/同步/补全失去意义。宿主按父会话 `header.origin === 'subagent'` 拒绝；客户端隐藏动作行按钮与胶囊、面板输入区替换为提示。
 
+## DSH 版本适配
+
+- `engines.dsh` 是启动预检门槛：DSH 用 `semver.satisfies(runtime, range, { includePrerelease: true })`；切到 `0.3.0-rc.2` 这类预发布版时，范围里应显式写出带预发布标记的下界（当前：`^0.2.2 || >=0.3.0-rc.2 <0.4.0-0`）。
+- 插件「消失」时按顺序查：①`dsh-market` 状态（`~/.dsh/profiles/desktop/.dsh-market/state.json` 的 `disabled` 数组 + 同目录 `log.ndjson` 的 `plugin kept off`）——它会在启动时强制关掉名单里的插件，与 `plugin_manager` 的 enabled 是两套状态；②`engines.dsh` 是否接受当前运行时（`cordis_inspect` host Runtime getVersion）；③宿主模块是否真的被导入（临时在模块顶层写日志文件即可判断）。
+- DSH 0.3.0 变化：槽位严格声明制（向未声明槽位注册会抛错并回滚整个客户端 apply；官方删了 `conversation.session.header.actions.subagent.footer`）；`tools.register(tool)` 不再接受 `{ when }`（`answer_search` 目前全局可见，靠 `execute` 拒绝非答疑子会话）；`ctx.sessions.retain/list.getSnapshot()`、`sidebarRightTabs.register`、`sidebarRight.openTab`、`agent/pre-step` 仍可用。
+- 升级后验证：重启 → 查 `cordis_inspect` 客户端 Slots（如 `answer-sidebar.conversation` 是否可用）→ 在面板新建一条子会话做端到端确认。
+
 ## 发布与文档
 
 - 版本号语义化；每次改动追加 `PROGRESS.md`（里程碑 + 已知限制），文档与代码必须一致。

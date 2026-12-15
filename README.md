@@ -6,7 +6,7 @@ answer arrives in a small right-sidebar window instead of the main context. Sub-
 persist, can be synced with later turns, re-opened from the main view, and archived
 without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
-**状态**：v0.35.5（开发中）。下文描述的能力与限制均按当前源码核对。
+**状态**：v0.36.0（开发中）。下文描述的能力与限制均按当前源码核对。
 
 ## 一句话定位
 
@@ -76,7 +76,20 @@ without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
 ## 安装
 
-环境：DSH Desktop，插件声明 `engines.dsh: ">= 0.2.0"`；开发环境实测为 DSH Desktop `0.2.2-rc.5`、profile `desktop`。插件没有 npm 运行时依赖。当前以**本地目录**方式安装，不依赖 npm 包名。
+### 环境要求
+
+| 项 | 值 |
+|---|---|
+| 宿主 | DeepSeek Harness（DSH）Desktop，profile `desktop` |
+| `engines.dsh` | `^0.2.2 \|\| >=0.3.0-rc.2 <0.4.0-0` |
+| 已验证版本 | `0.3.0-rc.2`（当前开发/运行环境）；旧版 `0.2.2-rc.5` 为 0.35.x 的开发环境 |
+| npm 运行时依赖 | 无 |
+
+> DSH 在启动时会读取本插件的 `engines.dsh` 做兼容性预检：不在范围内会被跳过（stderr 打印 `skipping profile bundle` / `disabling profile plugin`），不会加载任何代码。升级 DSH 后若插件消失，先看这一项。  
+> 0.3.0 起官方移除了 `conversation.session.header.actions.subagent.footer` 槽位，本插件已不再向它注册（旧版子代理页底部的归档提示因此不再出现）；其余入口与功能在 0.3.0-rc.2 上正常加载。  
+> 已知 0.3.0 差异：`tools.register` 不再接受注册期的 `when` 条件，`answer_search` 工具会出现在所有会话的可见工具表中，但 `execute` 对非答疑子会话一律拒绝（主会话看不到有效能力）。
+
+当前以**本地目录**方式安装，不依赖 npm 包名。
 
 1. 打开 DSH 的插件管理器，执行安装 bundle（`install_bundle`），目标填**本目录的绝对路径**（本地路径安装，不是包名）。插件会装到当前 profile（一般是 `desktop`）。
 2. 安装成功后会通过 `cordis.patch.yml` 注册一行插件：`id: answer-sidebar`、`name: dsh-answer-sidebar`；右侧栏出现「答疑」tab。
@@ -86,7 +99,7 @@ without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
 - **只改 `client.js`**：不需要移除/重装。DSH 自带的客户端 HMR 每 500ms 轮询客户端 bundle 的 `mtime/ctime/size`，存盘即热替换模块，通常不刷新页面就能看到新代码；万一没生效就等下一轮，必要时重启应用。
 - **改 `index.js`（宿主）**：必须**移除后重装**——先 `remove_bundle`（target 为本插件），再 `install_bundle`（target 为本目录绝对路径）。
-- **重启**：只有宿主新增了服务依赖时才需要重启 DSH；普通路由与逻辑改动重装即可。
+- **重启**：宿主 `index.js` 改动在 `remove_bundle` + `install_bundle` 之后**必须重启 DSH** 才会生效（重装不会重载已运行的宿主模块，DSH 0.2.2 与 0.3.0 都是如此）；重启后可用 `cordis_inspect` 查工具/槽位确认加载成功。
 - **重装不迁移偏好**：子会话列表、草稿、覆盖范围、排序选择都在浏览器 `localStorage` 里，移除插件不会清除它们，但清理浏览器数据会丢失（详见「已知限制」）。
 
 ## 使用
