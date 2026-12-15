@@ -640,6 +640,10 @@ window.__ModuleLoader__.load({
         variant: 'embedded',
         phase: 'active',
         hero: false,
+        onWorkspaceSelected: (workspaceId, adopt) => {
+          if (api === null) return Promise.resolve()
+          return api.openWorkspace(workspaceId, adopt)
+        },
       }, { slots: { views: EmbeddedView } })
     }
 
@@ -1667,7 +1671,7 @@ window.__ModuleLoader__.load({
           },
           /** Retain a Session for the panel's embedded conversation. */
           retain(sessionId) {
-            return ctx.sessions.retain(sessionId, { source: SOURCE })
+            return ctx.sessions.retain(sessionId, { source: SOURCE, facets: { conversation: true } })
           },
           /** Archive quietly: archived children keep their files and can return. */
           async archive(sessionId) {
@@ -1776,6 +1780,9 @@ window.__ModuleLoader__.load({
           },
           openSession(sessionId) {
             ctx.uiWorkspace.openSession(sessionId)
+          },
+          openWorkspace(workspaceId, adopt) {
+            return ctx.uiWorkspace.openWorkspace(workspaceId, adopt)
           },
           openManager() {
             try {
