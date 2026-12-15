@@ -777,7 +777,6 @@ window.__ModuleLoader__.load({
             selection: draft.selection,
           })
           .then((childId) => {
-            rememberTurn(childId, typeof draft.turn === 'number' ? draft.turn : 1, mode === 'full', mode === 'digest', mode)
             setBusy(false)
             setText('')
             onSent(childId)
@@ -1046,6 +1045,17 @@ window.__ModuleLoader__.load({
           }
           return 0
         })
+
+      useEffect(() => {
+        if (api === null) return
+        let changed = false
+        for (const entry of ordered) {
+          const label = typeof entry.label === 'string' ? entry.label : ''
+          const match = /第\s*(\d+)\s*轮/.exec(label)
+          if (match !== null && api.promoteTurn(entryIdOf(entry), Number(match[1])) === true) changed = true
+        }
+        if (changed) setRefreshSignal(value => value + 1)
+      }, [ordered])
 
       useEffect(() => {
         const next = {}
@@ -1620,6 +1630,16 @@ window.__ModuleLoader__.load({
           },
           clearDraft(parentId) {
             setDraft(parentId, null)
+          },
+          /** One-time repair for quote children recorded as Turn 1 by the old duplicate write. */
+          promoteTurn(childId, turn) {
+            const base = normalizeEntry(turns[childId])
+            if (base === undefined || typeof turn !== 'number' || turn <= 1) return
+            if (!(base.x === 1 && base.y === 1)) return
+            if (base.full === true || base.digest === true || base.mode === 'search') return
+            turns = { ...turns, [childId]: { x: turn, y: turn, full: false, digest: false } }
+            persistTurns()
+            return true
           },
           setDraftTurn(parentId, turn) {
             const current = bucket(parentId)
