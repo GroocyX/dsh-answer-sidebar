@@ -767,7 +767,13 @@ async function startAnswerChild(ctx, request) {
         : (typeof effectiveTurn === 'number'
           ? `答疑 · 第 ${effectiveTurn} 轮`
           : (selection !== '' ? '答疑 · 选区' : '答疑'))))
-  const activation = await subagents.startActivation({
+  // Search children get a reserved Session id: the scoped tool must be
+  // registered during agent/created, before startActivation returns.
+  const reservedId = mode === 'search' ? randomUUID() : undefined
+  if (reservedId !== undefined) searchChildren.add(reservedId)
+  let activation
+  try {
+    activation = await subagents.startActivation({
     provider: mode === 'full' ? 'fork' : 'spawn',
     label: typeof request.label === 'string' && request.label !== '' ? request.label : fallbackLabel,
     name: `answer-${randomUUID().slice(0, 8)}`,
@@ -783,7 +789,12 @@ async function startAnswerChild(ctx, request) {
     signal: new AbortController().signal,
     // The child's answer must never travel back into the parent's context.
     delivery: 'caller',
-  })
+    ...(reservedId !== undefined ? { childId: reservedId } : {}),
+    })
+  } catch (error) {
+    if (reservedId !== undefined) searchChildren.delete(reservedId)
+    throw error
+  }
 
   const childId = activation.childId
   answerChildren.set(childId, request.parentSessionId)
@@ -826,6 +837,8 @@ const SETTLEMENT_NOTE = [
  */
 /** Children created in search mode; the sync routes must reject them. */
 const searchChildren = new Set()
+/** Per-Agent disposer of the scoped parent-search tool. */
+const agentScopedTool = new WeakMap()
 
 /**
  * Whether a child was created in search mode. The in-memory set covers the
@@ -951,6 +964,52 @@ function renderHits(hits) {
     blocks.push(block)
   }
   return blocks.join('\n\n')
+}
+
+/**
+ * Definition of the parent-search tool. It is registered only into a search
+ * child's own Agent scope (agent.ctx.tools), never globally, so main Sessions
+ * and unrelated Agents never see it in their tool lists.
+ * @param ctx - Host context carrying the plugin services.
+ * @returns the tool definition.
+ */
+function buildAnswerSearchTool(ctx) {
+  return {
+    name: SEARCH_TOOL,
+    description: '在主会话里按关键词检索相关段落（仅答疑子会话可用）。返回命中的段落而不是整轮对话，可换关键词多次调用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '检索关键词，多个用空格分隔' },
+        limit: { type: 'integer', minimum: 1, maximum: 5, description: '返回段落数，默认 3' },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: { text: { type: 'string' }, hits: { type: 'integer' } },
+        required: ['text'],
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: value !== null && typeof value === 'object' && typeof value.text === 'string' ? value.text : '',
+      }],
+    },
+    async execute(args, exec) {
+      const caller = exec?.agent?.id
+      const parentId = typeof caller === 'string' ? parentOfChild(ctx, caller) : undefined
+      if (parentId === undefined) throw new Error('该工具只对答疑子会话开放')
+      const queryText = args !== null && typeof args === 'object' && typeof args.query === 'string' ? args.query : ''
+      const limit = args !== null && typeof args === 'object' && typeof args.limit === 'number' ? args.limit : 3
+      const hits = await searchParent(ctx, parentId, queryText, limit)
+      const text = hits.length === 0
+        ? '没有检索到相关段落。可以换更短或更通用的关键词再试。'
+        : renderHits(hits)
+      return { text, hits: hits.length }
+    },
+  }
 }
 
 export function apply(ctx) {
@@ -1235,57 +1294,42 @@ export function apply(ctx) {
 
   // Prompt-side clarification: the settlement records stay in the parent log,
   // so the only lever is telling the parent model how to read them.
-  ctx.inject(['tools', 'sessionQuery', 'sessions'], (scoped) => {
-    scoped.effect(() => scoped.tools.register({
-      name: SEARCH_TOOL,
-      description: '在主会话里按关键词检索相关段落（仅答疑子会话可用）。返回命中的段落而不是整轮对话，可换关键词多次调用。',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: '检索关键词，多个用空格分隔' },
-          limit: { type: 'integer', minimum: 1, maximum: 5, description: '返回段落数，默认 3' },
-        },
-        required: ['query'],
-        additionalProperties: false,
-      },
-      output: {
-        schema: {
-          type: 'object',
-          properties: { text: { type: 'string' }, hits: { type: 'integer' } },
-          required: ['text'],
-        },
-        render: (_args, value) => [{
-          type: 'text',
-          text: value !== null && typeof value === 'object' && typeof value.text === 'string' ? value.text : '',
-        }],
-      },
-      async execute(args, exec) {
-        const caller = exec?.agent?.id
-        const parentId = typeof caller === 'string' ? parentOfChild(scoped, caller) : undefined
-        if (parentId === undefined) throw new Error('该工具只对答疑子会话开放')
-        const queryText = args !== null && typeof args === 'object' && typeof args.query === 'string' ? args.query : ''
-        const limit = args !== null && typeof args === 'object' && typeof args.limit === 'number' ? args.limit : 3
-        const hits = await searchParent(scoped, parentId, queryText, limit)
-        const text = hits.length === 0
-          ? '没有检索到相关段落。可以换更短或更通用的关键词再试。'
-          : renderHits(hits)
-        return { text, hits: hits.length }
-      },
-    }, {
-      when: (context) => {
-        const id = context !== null && context !== undefined && typeof context.agent?.id === 'string'
-          ? context.agent.id
-          : undefined
-        if (id === undefined) return false
-        if (answerChildren.has(id)) return true
-        // Header-based fallback: it exists before the first step runs, which is
-        // exactly when the tool selection is resolved.
-        const live = scoped.get('sessions')?.get?.(id)
-        return live !== undefined && live !== null
-          && live.header?.origin === 'subagent'
-          && typeof live.header?.parentSession === 'string'
-      },
-    }), 'answer-sidebar: parent search tool')
+  // The parent-search tool is registered per child Agent scope, not globally:
+  // main Sessions and unrelated Agents never see it. Registration happens on
+  // `agent/created`, which DSH awaits before the child's first turn, so the
+  // first step's tool snapshot already includes it.
+  ctx.inject(['agents', 'tools', 'sessionQuery', 'sessions'], (scoped) => {
+    scoped.effect(() => scoped.on('agent/created', async (payload) => {
+      const agent = payload !== null && payload !== undefined ? payload.agent : undefined
+      const id = agent !== null && agent !== undefined ? agent.id : undefined
+      if (typeof id !== 'string') return
+      if (agentScopedTool.has(agent)) return
+      let isSearch = searchChildren.has(id)
+      if (!isSearch) {
+        // Persisted search children from an earlier process: identify them by
+        // the durable catalog label instead of the in-memory set.
+        const header = agent.session !== undefined && agent.session !== null ? agent.session.header : undefined
+        if (header === undefined || header === null || header.origin !== 'subagent') return
+        const parentId = typeof header.parentSession === 'string' ? header.parentSession : undefined
+        if (parentId === undefined) return
+        isSearch = await isSearchChild(scoped, parentId, id)
+      }
+      if (!isSearch || agentScopedTool.has(agent)) return
+      try {
+        agentScopedTool.set(agent, agent.ctx.tools.register(buildAnswerSearchTool(scoped)))
+      } catch (_registrationFailed) {
+        // The child simply answers without searching.
+      }
+    }), 'answer-sidebar: scoped parent-search tool registration')
+
+    scoped.effect(() => scoped.on('agent/disposed', (payload) => {
+      const agent = payload !== null && payload !== undefined ? payload.agent : undefined
+      if (agent === undefined || agent === null) return
+      const dispose = agentScopedTool.get(agent)
+      if (dispose === undefined) return
+      agentScopedTool.delete(agent)
+      try { dispose() } catch (_disposeFailed) { /* agent scope is ending anyway */ }
+    }), 'answer-sidebar: scoped parent-search tool cleanup')
   })
 
   ctx.inject(['systemPrompt'], (scoped) => {
