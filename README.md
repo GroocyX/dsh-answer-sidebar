@@ -6,7 +6,7 @@ answer arrives in a small right-sidebar window instead of the main context. Sub-
 persist, can be synced with later turns, re-opened from the main view, and archived
 without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
-**状态**：v0.36.0（开发中）。下文描述的能力与限制均按当前源码核对。
+**状态**：v0.36.1（开发中）。下文描述的能力与限制均按当前源码核对。
 
 ## 一句话定位
 
@@ -87,7 +87,7 @@ without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
 > DSH 在启动时会读取本插件的 `engines.dsh` 做兼容性预检：不在范围内会被跳过（stderr 打印 `skipping profile bundle` / `disabling profile plugin`），不会加载任何代码。升级 DSH 后若插件消失，先看这一项。  
 > 0.3.0 起官方移除了 `conversation.session.header.actions.subagent.footer` 槽位，本插件已不再向它注册（旧版子代理页底部的归档提示因此不再出现）；其余入口与功能在 0.3.0-rc.2 上正常加载。  
-> 已知 0.3.0 差异：`tools.register` 不再接受注册期的 `when` 条件，`answer_search` 工具会出现在所有会话的可见工具表中，但 `execute` 对非答疑子会话一律拒绝（主会话看不到有效能力）。
+> 0.3.0 的 `tools.register` 不再接受注册期 `when` 条件。本插件改为在 `agent/created` 时把 `answer_search` 注册进**自动搜索子会话自己的 `agent.ctx.tools` 作用域**（创建前预留 `childId`），因此主会话与其他 Agent 的工具表中都看不到它；`execute` 内仍有二次校验。内嵌对话依赖 `sessions.retain(..., { facets: { conversation: true } })`（0.3.0 起必须声明），插件已按此保留引用。
 
 当前以**本地目录**方式安装，不依赖 npm 包名。
 

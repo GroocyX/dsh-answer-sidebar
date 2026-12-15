@@ -32,7 +32,10 @@
 
 - `engines.dsh` 是启动预检门槛：DSH 用 `semver.satisfies(runtime, range, { includePrerelease: true })`；切到 `0.3.0-rc.2` 这类预发布版时，范围里应显式写出带预发布标记的下界（当前：`^0.2.2 || >=0.3.0-rc.2 <0.4.0-0`）。
 - 插件「消失」时按顺序查：①`dsh-market` 状态（`~/.dsh/profiles/desktop/.dsh-market/state.json` 的 `disabled` 数组 + 同目录 `log.ndjson` 的 `plugin kept off`）——它会在启动时强制关掉名单里的插件，与 `plugin_manager` 的 enabled 是两套状态；②`engines.dsh` 是否接受当前运行时（`cordis_inspect` host Runtime getVersion）；③宿主模块是否真的被导入（临时在模块顶层写日志文件即可判断）。
-- DSH 0.3.0 变化：槽位严格声明制（向未声明槽位注册会抛错并回滚整个客户端 apply；官方删了 `conversation.session.header.actions.subagent.footer`）；`tools.register(tool)` 不再接受 `{ when }`（`answer_search` 目前全局可见，靠 `execute` 拒绝非答疑子会话）；`ctx.sessions.retain/list.getSnapshot()`、`sidebarRightTabs.register`、`sidebarRight.openTab`、`agent/pre-step` 仍可用。
+- DSH 0.3.0 变化：槽位严格声明制（向未声明槽位注册会抛错并回滚整个客户端 apply；官方删了 `conversation.session.header.actions.subagent.footer`）；`tools.register(tool)` 不再接受 `{ when }` 也不能用 `restrict` 做全局屏蔽。
+- 0.3.0 下限制工具可见性的正确姿势：**注册到目标 Agent 的作用域** `agent.ctx.tools.register(tool)`。本插件的做法：创建搜索子会话前预留 `childId`（`startActivation({ childId })`），`agent/created` 时按 id（或持久化目录标签回退）注册，`agent/disposed` 释放，`WeakMap` 防重复；注意 `agent/pre-step` 太晚（工具清单在此之前已快照）。
+- `ctx.sessions.retain(id, { source })` 在 0.3.0 默认**不保留对话**：要内嵌对话必须传 `facets: { conversation: true }`；`conversation.content` 还需 `onWorkspaceSelected`。缺 facet 的症状是面板内嵌对话空白而主视图正常。
+- 仍可用：`ctx.sessions.list.getSnapshot()`、`sidebarRightTabs.register`、`sidebarRight.openTab`、`agent/pre-step`。
 - 升级后验证：重启 → 查 `cordis_inspect` 客户端 Slots（如 `answer-sidebar.conversation` 是否可用）→ 在面板新建一条子会话做端到端确认。
 
 ## 发布与文档

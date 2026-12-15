@@ -4,6 +4,15 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)（SemVer）：`0.x` 阶段次版本号对应功能，修订号对应修复。带「含 …」的条目表示把若干细碎补丁合并到该功能版本下叙述。
 
+## [0.36.1] - 2026-12-15
+
+- **修复（0.3.0）**：`answer_search` 对主会话和其他 Agent 可见。0.3.0 的 `tools.register` 不再接受 `when` 条件。现在改为**按 Agent 作用域注册**：
+  - 创建「自动搜索」子会话前预留 `childId`（`randomUUID()`）并登记；
+  - 监听 `agent/created`（DSH 在子会话首轮前 await 该事件），只对自动搜索子会话调用 `agent.ctx.tools.register(tool)`；`agent/disposed` 时释放；
+  - 重启后的旧搜索子会话按父会话目录标签（`isSearchChild`）识别并补注册；
+  - 删除插件根上下文的全局注册。实测主会话工具表不含 `answer_search`，搜索子会话首轮即可见并实际调用 3 次。
+- **修复（0.3.0）**：面板内嵌子会话对话为空（主视图正常）。`sessions.retain` 自 0.3.0 起必须声明 `facets: { conversation: true }` 才保留对话装配；插件的 `api.retain` 已补上。同时为 `conversation.content` 补传新版必需的 `onWorkspaceSelected`。
+
 ## [0.36.0] - 2026-12-15
 
 - **适配 DSH 0.3.0-rc.2**。
