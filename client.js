@@ -1561,7 +1561,7 @@ window.__ModuleLoader__.load({
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({
                 parentSessionId: parentId,
-                mode: request.mode === 'full' ? 'full' : (request.mode === 'digest' ? 'digest' : 'quote'),
+                mode: request.mode === 'full' || request.mode === 'digest' || request.mode === 'search' ? request.mode : 'quote',
                 question: request.question,
                 ...(typeof request.quote === 'string' && request.quote !== '' ? { quote: request.quote } : {}),
                 ...(typeof request.selection === 'string' && request.selection !== '' ? { selection: request.selection } : {}),
@@ -1569,7 +1569,9 @@ window.__ModuleLoader__.load({
                   ? { label: '答疑 · 完整继承' }
                   : (request.mode === 'digest'
                     ? { label: '答疑 · 全文摘要' }
-                    : (typeof request.turn === 'number' ? { turn: request.turn, label: `答疑 · 第 ${request.turn} 轮` } : {}))),
+                    : (request.mode === 'search'
+                      ? { label: '答疑 · 自动搜索' }
+                      : (typeof request.turn === 'number' ? { turn: request.turn, label: `答疑 · 第 ${request.turn} 轮` } : {})))),
               }),
             })
             const payload = await response.json().catch(() => null)
@@ -1578,7 +1580,7 @@ window.__ModuleLoader__.load({
               throw new Error(reason)
             }
             const childId = payload.sessionId
-            rememberTurn(childId, payload.turn, request.mode === 'full', request.mode === 'digest')
+            rememberTurn(childId, payload.turn, request.mode === 'full', request.mode === 'digest', request.mode)
             // No rename: the Host's auto-generated title summarises the question,
             // and our own label used to fight it (and lose) anyway.
             // Clear the draft so the editor does not keep the sent question.
@@ -1805,12 +1807,6 @@ window.__ModuleLoader__.load({
         disposers.push(ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'answer-sidebar-selection', order: 60,
         }, SelectionEntry)))
-
-        disposers.push(ctx.slots.inject('conversation.session.header.actions.subagent.footer', () => ctx.slots.register({
-          name: 'conversation.session.header.actions.subagent.footer',
-          id: 'answer-sidebar-archived-hint',
-          order: 40,
-        }, ArchivedHint)))
 
         ctx.effect(() => () => {
           for (const dispose of disposers.reverse()) {
