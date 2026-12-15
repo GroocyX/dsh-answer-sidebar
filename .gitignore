@@ -4,6 +4,9 @@ node_modules/
 # Local probe/debug artifacts
 .probe/
 
+# Local handover notes (never committed)
+/HANDOVER.md
+
 # Logs
 *.log
 
