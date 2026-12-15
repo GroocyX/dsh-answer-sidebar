@@ -498,11 +498,23 @@ window.__ModuleLoader__.load({
                 if (peer !== null && peer !== undefined && typeof peer.className === 'string') {
                   peerClassName = peer.className
                 }
+                // DSH 0.3.0 splits the pill: a rounded container (the bar) wraps
+                // square transparent action buttons. Copying only the button's
+                // class left a bare label with a rectangular hover fill.
+                let barClassName = ''
+                const peerBar = peer !== null && peer !== undefined ? peer.parentElement : null
+                if (peerBar !== null && peerBar !== undefined
+                  && typeof peerBar.className === 'string'
+                  && typeof peerBar.hasAttribute === 'function'
+                  && peerBar.hasAttribute('data-selection-action-bar')) {
+                  barClassName = peerBar.className
+                }
                 setChip({
                   x: fitsRight ? rightX : surfaceRect.left - 6,
                   y: surfaceRect.top,
                   place: fitsRight ? 'right' : 'left',
                   peerClassName,
+                  barClassName,
                   text,
                   turn: turnNumber,
                 })
@@ -517,6 +529,8 @@ window.__ModuleLoader__.load({
               x: anchor.left + anchor.width / 2,
               y: above ? anchor.top - 40 : anchor.bottom + 8,
               place: above ? 'above' : 'below',
+              peerClassName: '',
+              barClassName: '',
               text,
               turn: turnNumber,
             })
@@ -560,16 +574,7 @@ window.__ModuleLoader__.load({
         above: 'translate(-50%, -100%)',
         below: 'translateX(-50%)',
       }
-      return h('div', {
-        'data-answer-chip': '',
-        style: {
-          position: 'fixed', left: `${chip.x}px`, top: `${chip.y}px`,
-          transform: transforms[chip.place] !== undefined ? transforms[chip.place] : 'none',
-          zIndex: 80,
-          // shell.overlay is click-through by default; occupants opt back in.
-          pointerEvents: 'auto',
-        },
-      }, h('button', {
+      const chipButton = h('button', {
         type: 'button',
         // Keep the selection alive through the click.
         onMouseDown: event => event.preventDefault(),
@@ -586,7 +591,7 @@ window.__ModuleLoader__.load({
         },
         // Geometry and tokens copied from dsh-message-quotes' action pill
         // (QuoteSelection.module.css). When the official pill is on screen we
-        // borrow its live class name instead, so the shape is byte-identical.
+        // borrow its live class names instead, so the shape is byte-identical.
         className: typeof chip.peerClassName === 'string' && chip.peerClassName !== ''
           ? chip.peerClassName
           : undefined,
@@ -603,7 +608,18 @@ window.__ModuleLoader__.load({
             cursor: 'pointer',
             whiteSpace: 'nowrap',
           },
-      }, '答疑'))
+      }, '答疑')
+      const hasBar = typeof chip.barClassName === 'string' && chip.barClassName !== ''
+      return h('div', {
+        'data-answer-chip': '',
+        style: {
+          position: 'fixed', left: `${chip.x}px`, top: `${chip.y}px`,
+          transform: transforms[chip.place] !== undefined ? transforms[chip.place] : 'none',
+          zIndex: 80,
+          // shell.overlay is click-through by default; occupants opt back in.
+          pointerEvents: 'auto',
+        },
+      }, hasBar ? h('div', { className: chip.barClassName }, chipButton) : chipButton)
     }
 
     /**
