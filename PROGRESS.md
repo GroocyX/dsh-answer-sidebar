@@ -89,6 +89,7 @@
 | 0.36.0 | 2026-12-15 | 适配 DSH 0.3.0-rc.2：①`engines.dsh` 改为 `^0.2.2 || >=0.3.0-rc.2 <0.4.0-0`（DSH 预检用 includePrerelease）；②删掉已移除槽位 `conversation.session.header.actions.subagent.footer` 的注册（严格槽位制下会抛错回滚整个客户端插件）；③修复 UI 创建时 search 模式被降级为 quote；④根因排查教训：`dsh-market` 的 `state.json` `disabled` 名单会在启动时强制关插件（`plugin kept off`），与 `plugin_manager` 状态是两回事；⑤2026-12-15 实际加载验证：宿主 apply-end 与客户端 apply-end 均通过。遗留：0.3.0 `tools.register` 无 `when`，`answer_search` 全局可见（execute 拒非子会话） |
 | 0.36.1 | 2026-12-15 | 0.3.0 兼容补丁：①`answer_search` 改为只在自动搜索子会话的 `agent.ctx.tools` 作用域注册（创建前预留 childId，`agent/created` 时注册、`agent/disposed` 释放、旧子会话按目录标签回退），主会话工具表不再可见；②内嵌对话为空修复：`sessions.retain` 补 `facets: { conversation: true }`，并为 `conversation.content` 补 `onWorkspaceSelected`。两项均经实测确认 |
 | 0.36.2 | 2026-12-15 | 修「引用最近一轮」被记成 1：DraftEditor 回调重复 `rememberTurn(draft.turn ?? 1)` 覆盖宿主返回值 `payload.turn`，删除重复写入；面板加载时自愈旧的 x=y=1 记录（按目录标签「答疑 · 第 N 轮」修正为 N~N）。撤回 v0.36.0 / v0.36.1 的 Release 与 tag；本版为 0.3.0 可用版 |
+| 0.36.3 | 2026-12-22 | 修 DSH 0.3.0-rc.4 下「主会话进行中，答疑子会话完成后主会话被中断」：①主会话运行中，`agent/inbox/inserted` 监听器在宿主 `steer` 的结算通知进入实时收件箱时同步撤下，让主会话走正常无通知路径（工具循环继续原 Turn；已完成答复自然收尾）；②`agent/pre-step` 闸由返回 `{kind:'reject'}` 改为 `{prepend:true}` 的最外层过滤：只有答疑结算通知时返回 `{kind:'enter', messages: []}`（空闲唤醒无模型请求、无 blocked 空 Turn；同时作为运行中竞态的兜底），与真实消息同批时从 `enter.messages` 剔除通知。新增 `scripts/test-settlement-gate.mjs`（pre-step 6 例 + inbox 4 例）并接入 CI |
 
 ## 复用原则（硬规则）
 
@@ -125,10 +126,11 @@
 ## 已知限制
 - **同步主会话更新（A 方案）不可行**：`agent.send(msg, 'next-turn', false)` 需要**活着的子会话 Agent**，但子会话一结算 Host 就销毁它（实测 `agentLive:false`）；即便运行中（`agentLive:true`），本地 link 安装的插件也**无法解析裸包名** `@deepseek-ai/dsh-llm`（`ERR_MODULE_NOT_FOUND`）。因此「静默注入」无法用于「答完再同步」。
 
-- **结算通知（确定结论）**：子会话的 run 一结算，Host 就从常驻表删除它（`manager.ts:1102`），**与插件是否 dispose 无关**。因此任何「答完再追问」都会走 `restoreTarget → materialize`，其 delivery 缺省为 `parent`（`manager.ts:887`），必然向父会话投递一条结算记录；公开 API 无法在恢复路径指定 `caller`。常驻复用只对「子会话仍在运行时的插话」有效。
-  缓解（0.12.0 起两层）：
-  1. `systemPrompt.context` 注入一行说明，让父模型把这类记录当内部记账（实测已进入系统提示）；
-  2. `agent/pre-step` 硬拦截——一步的输入**只有**本插件结算通知时直接 `reject`，父会话不产生模型请求（结算记录仍在历史里占 token，但不再触发思考与回复）。副作用：该回合在父会话里表现为 blocked。
+- **结算通知（确定结论，0.36.3 更新）**：子会话的 run 一结算，Host 就从常驻表删除它，**与插件是否 dispose 无关**。因此任何「答完再追问」都会走 `restoreTarget → materialize`，DSH 0.3.0-rc.4 的 delivery 缺省为 `parent`（`dsh-subagent/src/manager.ts:1088`），必然向父会话投递一条结算记录；公开 API 无法在恢复路径指定 `caller`。常驻复用只对「子会话仍在运行时的插话」有效。
+  缓解（0.36.3 起三层）：
+  1. `systemPrompt.context` 注入一行说明，让父模型把这类记录当内部记账；
+  2. `agent/inbox/inserted` 撤下——主会话运行中，宿主把通知 `steer` 进 `next-step` 时，监听器在通知进入实时收件箱的同步阶段调用 `agent.inbox.remove(message.id)`；父会话回到正常无通知路径，当前步骤后继续原 Turn，不产生 blocked。只处理 `answer-` 答疑通知且要求 `agent.status === 'running'`。
+  3. `agent/pre-step` 过滤——钩子以 `{ prepend: true }` 注册在最外层，先调用 `next()` 让其他插件完成正常处理；若本步输入**只有**本插件答疑结算通知（空闲唤醒或运行竞态兜底），返回 `{kind:'enter', messages: []}`；若与真实消息同批，则从 `enter.messages` 中剔除通知。不能返回 `reject`：DSH 0.3.0-rc.4 的 `agent-loop` 把 `reject` 当作 `turnEnds=blocked` 并结束整个 Turn；父会话运行中收到宿主 `steer` 到 `next-step` 的结算通知时，就会在当前步骤跑完后被打断。新语义下空闲唤醒不产生模型请求、不留 blocked 空 Turn；通知仅作为 inbox 记账留在日志，不进入模型输入。
 - **任务清单**：内置 `todos` 投影在**每个 `turn/start` 置空**（`dsh-tool-todo/src/index.ts:130`），`turn/end` 保留。所以清单天然是"本轮计划"，跨轮/重启都会消失；长期记录以本文件为准。
 - **删除会话**：无官方 API，只能走"备份→摘注册表→删日志→删投影缓存→复扫"；UI 内不提供删除入口，只有只读的「移除」语义。
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-answer-sidebar",
-  "version": "0.36.2",
+  "version": "0.36.3",
   "type": "module",
   "description": "Answer sub-sessions beside the main conversation: fork a child session for one turn or one term, keep it in the right sidebar, and leave the main context untouched.",
   "author": "GroocyX",
@@ -53,5 +53,8 @@
         "@deepseek-ai/dsh-api-session-controller"
       ]
     }
+  },
+  "scripts": {
+    "test": "node scripts/test-settlement-gate.mjs"
   }
 }

@@ -22,6 +22,9 @@ jobs:
       - name: Syntax check client.js
         run: node --check client.js
 
+      - name: Test settlement gate
+        run: node scripts/test-settlement-gate.mjs
+
       - name: Validate JSON manifests
         run: |
           node -e "for (const f of ['package.json','locale/zh.json','locale/en.json']) JSON.parse(require('fs').readFileSync(f,'utf8'))"

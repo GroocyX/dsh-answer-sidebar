@@ -4,6 +4,16 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)（SemVer）：`0.x` 阶段次版本号对应功能，修订号对应修复。带「含 …」的条目表示把若干细碎补丁合并到该功能版本下叙述。
 
+## [0.36.3] - 2026-12-22
+
+- **修复（DSH 0.3.0-rc.4）**：主会话进行中，被追问或同步恢复过的答疑子会话完成时，主会话会在当前步骤结束后被整轮中断（`turn/end` 为 `blocked`），用户必须再发「任务继续」一类的消息。
+  - 根因：恢复路径的答疑子会话结算时，Host 在主会话运行中把「Background subagent answer-… finished」以 `steer` 投递到主会话的 `next-step`。插件原来的 `agent/pre-step` 闸对只有该通知的一步返回 `{kind:'reject'}`；DSH 0.3.0-rc.4 的 `agent-loop` 把 `pre-step` 的 `reject` 解释为 `turnEnds=blocked` 并结束整个 Turn。主会话空闲时同一路径只是产生一条 0 步的 blocked 空 Turn；首次答复（`delivery:'caller'`）不产生结算通知，因此不受影响。
+  - 修复（运行中主路径）：主会话运行中，宿主把恢复后的答疑子会话结算通知以 `steer` 投进 `next-step`。插件现在监听 `agent/inbox/inserted`，在通知进入实时收件箱的同步阶段调用 `agent.inbox.remove(message.id)` 将它撤下，主会话因此走正常的无通知路径：已完成答复自然收尾，工具调用后的步骤照常继续，不再在当前步骤后被标成 `blocked` 整轮中断。只处理 `answer-` 开头的答疑子会话通知且仅限 `agent.status === 'running'`；空闲会话的队列表项不动，移除失败也有兜底。
+  - 修复（pre-step 过滤兜底/空闲唤醒）：pre-step 钩子改为 `{ prepend: true }` 的最外层过滤器。先调用 `next()` 保留其他插件正常的运行时上下文与副作用；若本步输入全部是答疑结算通知，返回 `{kind:'enter', messages: []}`（不再 `reject`）：空闲唤醒直接结束且不发模型请求、不留 blocked 回合；若通知与真实用户消息同批，则从 `enter.messages` 中过滤掉通知，保留真实消息和上下文。
+  - 回归：新增 `scripts/test-settlement-gate.mjs`（pre-step 6 个用例：普通输入透传、其他子代理通知透传、空闲唤醒空 enter、全通知空 enter、混合批次只去通知、下游 reject 透传；收件箱 4 个用例：运行中撤下、空闲不动、非答疑通知不动、缺失/抛错收件箱不破坏投递），CI 在 Node 20/24 下运行；`node --check index.js`、`node --check client.js` 通过。
+- **兼容性**：在 DSH Desktop `0.3.0-rc.4` 上核对并修复；`engines.dsh` 范围不变（`^0.2.2 || >=0.3.0-rc.2 <0.4.0-0`）。
+- **已知限制**：恢复后的答疑子会话仍会由 Host 写入结算收件箱记录；插件只能在上游处理链之后把它从模型输入中过滤掉，无法阻止 Host 产生该记账事件。
+
 ## [0.36.2] - 2026-12-15
 
 - **修复**：选择「引用最近一轮」创建的子会话在管理面板显示「1 轮」，实际记录与后续同步起点也被写成第 1 轮。原因是创建成功回调里重复调用 `rememberTurn(draft.turn ?? 1)`，覆盖了 `api.startChild` 已写入的宿主解析结果 `payload.turn`。现已删除重复写入，只保留宿主返回值。

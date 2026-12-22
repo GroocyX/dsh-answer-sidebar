@@ -1340,16 +1340,41 @@ export function apply(ctx) {
     }), 'answer-sidebar: settlement note')
   })
 
-  // Hard stop for the wake itself: a step whose only input is one of our
-  // settlement notices is rejected before any model request, exactly like the
-  // archived-session gate does for late deliveries.
+  // Host bookkeeping is not parent input. Drop answer-child settlement notices
+  // from the claimed step instead of rejecting it: in DSH 0.3.0-rc.4 a
+  // rejected pre-step ends the parent Turn as `blocked`, which cut a running
+  // main Session off at the next step boundary (typically after a sidebar
+  // follow-up restored the answer child with the Host's default `parent`
+  // delivery). An empty `enter` makes the loop skip an idle wake without a
+  // model request, or continue a tool-driven step with no notice shown.
+  // Prepend so the final decision is cleaned after other pre-step listeners
+  // have contributed their normal runtime context.
   ctx.inject(['agents'], (scoped) => {
-    scoped.effect(() => scoped.on('agent/pre-step', (payload, next) => {
+    scoped.effect(() => scoped.on('agent/pre-step', async (payload, next) => {
       const messages = payload !== null && payload !== undefined ? payload.messages : undefined
-      if (Array.isArray(messages) && messages.length > 0 && messages.every(isAnswerSettlement)) {
-        return Promise.resolve({ kind: 'reject' })
+      if (!Array.isArray(messages) || messages.length === 0) return next()
+      if (!messages.some(isAnswerSettlement)) return next()
+      const decision = await next()
+      if (decision === null || decision === undefined || decision.kind !== 'enter') return decision
+      if (messages.every(isAnswerSettlement)) return { kind: 'enter', messages: [] }
+      return { ...decision, messages: decision.messages.filter((message) => !isAnswerSettlement(message)) }
+    }, { prepend: true }), 'answer-sidebar: filter settlement notices from steps')
+
+    // A running parent receives the notice as a `steer` into `next-step`.
+    // Remove it synchronously as it enters the live inbox, before the loop can
+    // claim it, so the parent follows its normal no-notice path: finish a
+    // completed answer, or continue after tools. The pre-step filter above is
+    // the fallback if a notice reached a claim before this listener ran.
+    scoped.effect(() => scoped.on('agent/inbox/inserted', (payload) => {
+      const agent = payload !== null && payload !== undefined ? payload.agent : undefined
+      const message = payload !== null && payload !== undefined ? payload.message : undefined
+      if (agent === undefined || agent === null || agent.status !== 'running') return
+      if (!isAnswerSettlement(message)) return
+      try {
+        if (agent.inbox !== undefined && typeof agent.inbox.remove === 'function') agent.inbox.remove(message.id)
+      } catch (_removalFailed) {
+        // The pre-step filter still keeps the notice out of the next model step.
       }
-      return next()
-    }), 'answer-sidebar: skip settlement-only steps')
+    }), 'answer-sidebar: cancel settlement notices steered into a running parent')
   })
 }

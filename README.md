@@ -6,7 +6,7 @@ answer arrives in a small right-sidebar window instead of the main context. Sub-
 persist, can be synced with later turns, re-opened from the main view, and archived
 without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
-**状态**：v0.36.2（开发中）。下文描述的能力与限制均按当前源码核对。
+**状态**：v0.36.3（开发中）。下文描述的能力与限制均按当前源码核对。
 
 ## 一句话定位
 
@@ -82,11 +82,11 @@ without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 |---|---|
 | 宿主 | DeepSeek Harness（DSH）Desktop，profile `desktop` |
 | `engines.dsh` | `^0.2.2 \|\| >=0.3.0-rc.2 <0.4.0-0` |
-| 已验证版本 | `0.3.0-rc.2`（当前开发/运行环境）；旧版 `0.2.2-rc.5` 为 0.35.x 的开发环境 |
+| 已验证版本 | `0.3.0-rc.4`（当前开发/运行环境，0.36.3 的修复在此验证）；`0.3.0-rc.2` 为 0.36.x 的适配基线；旧版 `0.2.2-rc.5` 为 0.35.x 的开发环境 |
 | npm 运行时依赖 | 无 |
 
 > DSH 在启动时会读取本插件的 `engines.dsh` 做兼容性预检：不在范围内会被跳过（stderr 打印 `skipping profile bundle` / `disabling profile plugin`），不会加载任何代码。升级 DSH 后若插件消失，先看这一项。  
-> 0.3.0 起官方移除了 `conversation.session.header.actions.subagent.footer` 槽位，本插件已不再向它注册（旧版子代理页底部的归档提示因此不再出现）；其余入口与功能在 0.3.0-rc.2 上正常加载。  
+> 0.3.0 起官方移除了 `conversation.session.header.actions.subagent.footer` 槽位，本插件已不再向它注册（旧版子代理页底部的归档提示因此不再出现）；其余入口与功能在 0.3.0-rc.2 与 0.3.0-rc.4 上正常加载。
 > **旧版 Release**：`v0.35.x` 及更早的 Release 只适用于 DSH 0.2.x（不兼容 0.3.0，请用 [v0.36.2](https://github.com/GroocyX/dsh-answer-sidebar/releases/tag/v0.36.2)）。版本 `v0.35.3`、`v0.36.0`、`v0.36.1` 因已知缺陷已撤回 Release 与 tag。
 > > 0.3.0 的 `tools.register` 不再接受注册期 `when` 条件。本插件改为在 `agent/created` 时把 `answer_search` 注册进**自动搜索子会话自己的 `agent.ctx.tools` 作用域**（创建前预留 `childId`），因此主会话与其他 Agent 的工具表中都看不到它；`execute` 内仍有二次校验。内嵌对话依赖 `sessions.retain(..., { facets: { conversation: true } })`（0.3.0 起必须声明），插件已按此保留引用。
 
@@ -149,7 +149,7 @@ without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 3. **同步只包含对话文本。** 只取每轮的 `user/message` 与 `assistant/message` 文本块：**不含思考过程、不含工具调用与工具输出**，也会跳过父会话的压缩检查点消息。子会话看到的只是「说了什么」，不是「怎么做的」。
 4. **DSH 没有删除会话的 API。** 插件用**归档**替代删除：归档后灰显、不可查看与追问，可随时「取消归档」，不删除任何数据。副作用是官方「子智能体」页面仍会列出已归档条目，点开会被弹回主页——插件在该页面底部加了一行提示说明原因。插件内也没有删除入口。
 5. **插件内所有偏好存在浏览器 `localStorage`。** 键前缀为 `dsh-answer-sidebar:`（会话列表 `…:v4`、覆盖范围 `…:turns:v1`、排序 `…:sort:v1`）。换浏览器、换设备、清理站点数据都会丢失；覆盖范围丢失后可由宿主一次性重新测量播种，但历史记录本身不会恢复。`localStorage` 被禁用时只损失这些偏好与徽标，功能不中断。
-6. **结算记录仍会进入主会话历史。** 子会话每次结算，宿主都会向父会话投递一条「Background subagent … finished」记录；插件的 `agent/pre-step` 闸只在「这一步的输入**只有**这条记录」时直接 `reject`，使主会话不产生模型请求、不被唤醒。但记录本身已经写进历史、占用 token，且被拦下的那一回合在主会话里表现为 blocked。
+6. **结算记录会进入主会话收件箱，但不会打断主会话。** 首次答复使用 `delivery: 'caller'`，不会通知父会话；追问或同步会恢复子会话，恢复后的运行完成时宿主仍会向父会话投递一条「Background subagent … finished」记录（公开 API 无法在恢复路径指定 `caller`）。0.36.3 起有两层处理：主会话**运行中**收到宿主 `steer` 到 `next-step` 的通知时，`agent/inbox/inserted` 监听器会在通知进入实时收件箱的同步阶段把它撤下，主会话走正常的无通知路径——已完成的答复自然收尾，工具调用后的步骤照常继续，不再把整轮标成 blocked；若通知仍到达了 `agent/pre-step`（例如空闲唤醒或竞态），外层过滤器会先调用正常处理链，再把这类通知从将要进入模型的消息中过滤掉：只有答疑结算通知时返回空的 `enter`，空闲唤醒不产生模型请求、不留下 blocked 空 Turn；与真实用户消息混在同一批时只剔除通知，真实消息与正常运行时上下文保留。通知只作为收件箱记账留在会话日志，不作为模型输入。
 7. **子会话里不能再建子会话。** 答疑子会话的「轮」是创建时投递的问题与它的回答，不是主会话的对话轮，因此再往下建一层，轮数、同步与补全历史都会失去意义。插件在两层都拦截：面板在子会话里把输入区换成提示文字，动作行按钮与划选胶囊不出现；宿主对以子会话为父的创建请求直接拒绝（后端返回 400 + 明确文案）。
 8. **全文摘要档会产生额外模型调用。** 历史超过 24000 字时，创建动作会先用主会话自己的 provider/model 做分块压缩，期间创建会变慢；压缩失败会退回投递全文，体积可能很大。
 
