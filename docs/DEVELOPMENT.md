@@ -8,7 +8,7 @@
 
 | 项 | 值 | 来源 |
 |---|---|---|
-| 运行环境 | DSH Desktop `0.3.0-rc.4`（0.36.3 修复的验证环境；适配基线为 `0.3.0-rc.2`）；要求见 `package.json` 的 `engines.dsh` | `PROGRESS.md` |
+| 运行环境 | DSH Desktop `0.3.0-rc.4`（0.36.3–0.36.4 修复的验证环境；适配基线为 `0.3.0-rc.2`）；要求见 `package.json` 的 `engines.dsh` | `PROGRESS.md` |
 | profile | `desktop` | `PROGRESS.md:129` |
 | 安装方式 | 以本地路径 `plugin_manager install_bundle` 安装 | `PROGRESS.md:3` |
 | 宿主服务依赖 | `webServer`、`agents`、`subagents` | `index.js:670` |
@@ -149,7 +149,7 @@ React 函数组件里，`useState` 必须在任何**在本次渲染早期读取�
 |---|---|---|---|
 | T1 | 主会话问一轮并等回答完成 → 点回复动作行的「答疑」按钮 → 输入问题 → Enter | 右栏自动打开并直接进入该子会话；列表新增一行，胶囊显示轮号；子会话标题是**问题的摘要式标题**，不是「你是一个答疑助手…」 | 请求走 `POST /create`（`client.js:1365`）；标题取决于首条消息顺序（`index.js:182-185`） |
 | T2 | 三档各建一次：引用第 N 轮 / 全文摘要 / 完整继承 | 胶囊分别是 `N`、`摘要 1 ~ N`、`继承 1 ~ N`（`client.js:1230-1235`）；localStorage 里依次是 `{x:N,y:N}`、`{x:1,y:N,digest:true}`、`{x:1,y:N,full:true}`（`client.js:99-114`） | 摘要档要求历史 > 24000 字符才会真的压缩（`index.js:438`），小会话看到的是原文投递，属正常 |
-| T3 | 回主会话再问 2 轮 → 回到面板点该行的「同步到最新」 | 面板无需重挂载就应刷新 `parentTurn`（依赖主会话摘要 `updatedAt`/`running`，并监听窗口 focus 与 visibilitychange）；按钮出现，行内显示 `同步中 k/n 批`，结束提示 `已同步第 a–b 轮`；胶囊 y 变大、落后数归零；子会话里出现带 `【主会话新增上下文 · 第 k/n 批】` 的消息并只回一行 `已记录第 a–b 轮` | 若只看到「补全历史」：检查 localStorage `turns:v1` 应仍为 `{x:3,y:3}`（主会话轮次），`parentturn:v1` 是否旧值；必要时切窗口或点面板触发 `/progress` 刷新 |
+| T3 | 回主会话再问 2 轮 → 回到面板点该行的「补全后续」 | 面板无需重挂载就应刷新 `parentTurn`（依赖主会话摘要 `updatedAt`/`running`，并监听窗口 focus 与 visibilitychange）；按钮出现，行内显示 `同步中 k/n 批`，结束提示 `已同步第 a–b 轮`；胶囊 y 变大、落后数归零；子会话里出现带 `【主会话新增上下文 · 第 k/n 批】` 的消息并只回一行 `已记录第 a–b 轮` | 若只看到「补全历史」：检查 localStorage `turns:v1` 应仍为 `{x:3,y:3}`（主会话轮次），`parentturn:v1` 是否旧值；必要时切窗口或点面板触发 `/progress` 刷新 |
 | T4 | 选一个 `x > 1` 的引用档子会话 → 点两次「补全历史」（第二次在 5 秒内） | 按钮先变琥珀并显示倒计时（`client.js:989-1011`），再显示 `补全中…`；完成后 x 变 1（`client.js:1065-1066`），按钮消失（因为 `canRepair` 要求 x>1，`client.js:1221`） | 第一次点只是确认态；超过 5 秒会自取消（`client.js:992-1011`）。失败后续传从断点开始、不重发已送达批次（见 `ARCHITECTURE.md` 8.4），可留一次失败样本验证 |
 | T5 | 对某行点「归档」→ 再点「取消归档」 | 行灰化（`client.js:1295`）、只剩「取消归档」（`client.js:1243-1247`）；若正在侧栏查看该子会话，自动退回列表（`client.js:1113-1118`）；官方子智能体弹层底部出现归档提示（`client.js:1314-1336`） | 归档调 `workspaces.archiveSession(..., {stopActivity:true})`（`client.js:1444`），不删数据 |
 | T6 | 在某轮正文里划选一段（< 1200 字）并松手 | 选区旁出现「答疑」浮层，位置在官方引用胶囊右侧或左侧（`client.js:411-453`）；点击后草稿预填「解释下面这段内容…」，引用字段为空（`client.js:508`）；建出的子会话引用正文确为所选轮（`PROGRESS.md:75`） | 浮层不出来先看：是否 > 1200 字（`client.js:372`）、是否在输入框内（`client.js:392`）、祖先是否有 `[data-chat-flow]`（`client.js:385`） |
@@ -206,7 +206,7 @@ curl -s -m 5 "http://127.0.0.1:54144/answer-sidebar/sync"     # {"ok":false,"err
 
 ### 6.3 真正发起同步（POST，会写入子会话）
 
-只在需要复现「同步到最新」时用；`fromTurn` 用当前 y：
+只在需要复现「补全后续」时用；`fromTurn` 用当前 y：
 
 ```bash
 curl -s -m 60 -X POST "http://127.0.0.1:54144/answer-sidebar/sync" \

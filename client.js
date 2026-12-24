@@ -946,7 +946,7 @@ window.__ModuleLoader__.load({
       // changes with every new parent prompt; `running` changes when its Turn
       // starts and finishes. Either must re-read /progress, otherwise a panel
       // kept mounted in the right sidebar keeps showing the old lag (e.g. 3)
-      // and offers "补全历史" but no "同步到最新" after the parent reaches 5.
+      // and offers "补全历史" but no "补全后续" after the parent reaches 5.
       const parentActivity = ownSummary !== undefined && ownSummary !== null
         ? `${typeof ownSummary.updatedAt === 'number' ? ownSummary.updatedAt : ''}:${ownSummary.running === true ? '1' : '0'}`
         : ''
@@ -1216,7 +1216,7 @@ window.__ModuleLoader__.load({
               if (state === null) {
                 setSyncing(null)
                 setProgress(null)
-                flash(childId, '同步状态查询失败，可再点「同步到最新」')
+                flash(childId, '同步状态查询失败，可再点「补全后续」')
                 return
               }
               if (state.status === 'running') {
@@ -1232,7 +1232,7 @@ window.__ModuleLoader__.load({
                 flash(
                   childId,
                   typeof state.resumeFrom === 'number'
-                    ? `同步中断（已完成 ${state.done}/${state.total} 批），再点「同步到最新」将从第 ${state.resumeFrom} 轮续传`
+                    ? `同步中断（已完成 ${state.done}/${state.total} 批），再点「补全后续」将从第 ${state.resumeFrom} 轮续传`
                     : `同步中断（已完成 ${state.done}/${state.total} 批）`,
                 )
                 return
@@ -1251,7 +1251,7 @@ window.__ModuleLoader__.load({
             }
             setSyncing(null)
             setProgress(null)
-            flash(childId, '同步超时，可再点「同步到最新」')
+            flash(childId, '同步超时，可再点「补全后续」')
           })
           .catch((failure) => {
             setSyncing(null)
@@ -1454,13 +1454,13 @@ window.__ModuleLoader__.load({
                     (!isSearch && (lag > 0 || runningKind === 'sync'))
                       ? h('button', {
                         type: 'button', className: BTN_PRIMARY,
-                        title: '同步到最新：把主会话从该子会话的覆盖终点之后新增的轮次推进过来（x ~ 当前轮）；若上次中断则从断点续传',
+                        title: '补全后续：把主会话从该子会话的覆盖终点之后新增的轮次推进过来（x ~ 当前轮）；若上次中断则从断点续传',
                         onClick: () => {
                           const resume = resumeAt[id]
                           // `fromTurn` is exclusive, so resume one Turn earlier.
                           onSync(id, typeof resume === 'number' ? resume - 1 : rowTurn)
                         },
-                      }, runningKind === 'sync' ? '同步中…' : '同步到最新')
+                      }, runningKind === 'sync' ? '同步中…' : '补全后续')
                       : null,
                     (!isSearch && (canRepair || runningKind === 'repair'))
                       ? h('button', {

@@ -6,7 +6,7 @@ answer arrives in a small right-sidebar window instead of the main context. Sub-
 persist, can be synced with later turns, re-opened from the main view, and archived
 without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
-**状态**：v0.36.4（开发中）。下文描述的能力与限制均按当前源码核对。
+**状态**：v0.36.4（最新发布）。下文描述的能力与限制均按当前源码核对。
 
 ## 一句话定位
 
@@ -63,10 +63,10 @@ without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 | | 同步 | 补全历史 |
 |---|---|---|
 | 方向 | 把主会话在该子会话覆盖终点**之后**新增的轮次推进过来 | 重发 `1 ~ y` 整个区间（不区分有没有空洞），**不引入 y 之后的新轮次** |
-| 触发 | 行内「同步到最新」（仅在落后时出现） | 行内「补全历史」（仅在覆盖起点 > 1 时出现），需**二次确认**并带 5 秒倒计时 |
+| 触发 | 行内「补全后续」（仅在落后时出现） | 行内「补全历史」（仅在覆盖起点 > 1 时出现），需**二次确认**并带 5 秒倒计时 |
 | 分批 | 每批 ≤5 轮且 ≤30000 字，覆盖完整不丢轮（单轮自身超过 30000 字时该轮独占一批，因此这是常规上限而非硬上限） | 与同步同样的分批与上限 |
 | 进度 | 面板显示「同步中 k/n 批」 | 面板显示「补全中 k/n 批」，与同步的运行态互不混淆 |
-| 失败 | 覆盖终点**不推进**；再点「同步到最新」会从失败批的首轮续传，本次已送达的批次不会重发 | 同上 |
+| 失败 | 覆盖终点**不推进**；再点「补全后续」会从失败批的首轮续传，本次已送达的批次不会重发 | 同上 |
 | 完成后 | 行内提示「已同步第 x–y 轮」，更新覆盖范围胶囊 | 提示「已补全第 x–y 轮」，覆盖起点重置为 1 |
 
 两个动作都会通过 `subagents.sendMessage` 往子会话里逐批投递消息，并要求子会话**每批只回一行确认**，因此：
@@ -82,12 +82,12 @@ without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 |---|---|
 | 宿主 | DeepSeek Harness（DSH）Desktop，profile `desktop` |
 | `engines.dsh` | `^0.2.2 \|\| >=0.3.0-rc.2 <0.4.0-0` |
-| 已验证版本 | `0.3.0-rc.4`（当前开发/运行环境，0.36.3 的修复在此验证）；`0.3.0-rc.2` 为 0.36.x 的适配基线；旧版 `0.2.2-rc.5` 为 0.35.x 的开发环境 |
+| 已验证版本 | `0.3.0-rc.4`（当前开发/运行环境，0.36.3 的结算通知修复与 0.36.4 的面板刷新修复在此验证）；`0.3.0-rc.2` 为 0.36.x 的适配基线；旧版 `0.2.2-rc.5` 为 0.35.x 的开发环境 |
 | npm 运行时依赖 | 无 |
 
 > DSH 在启动时会读取本插件的 `engines.dsh` 做兼容性预检：不在范围内会被跳过（stderr 打印 `skipping profile bundle` / `disabling profile plugin`），不会加载任何代码。升级 DSH 后若插件消失，先看这一项。  
 > 0.3.0 起官方移除了 `conversation.session.header.actions.subagent.footer` 槽位，本插件已不再向它注册（旧版子代理页底部的归档提示因此不再出现）；其余入口与功能在 0.3.0-rc.2 与 0.3.0-rc.4 上正常加载。
-> **旧版 Release**：`v0.35.x` 及更早的 Release 只适用于 DSH 0.2.x（不兼容 0.3.0，请用 [v0.36.2](https://github.com/GroocyX/dsh-answer-sidebar/releases/tag/v0.36.2)）。版本 `v0.35.3`、`v0.36.0`、`v0.36.1` 因已知缺陷已撤回 Release 与 tag。
+> **旧版 Release**：`v0.35.x` 及更早的 Release 只适用于 DSH 0.2.x（不兼容 0.3.0，请用 [v0.36.4](https://github.com/GroocyX/dsh-answer-sidebar/releases/tag/v0.36.4)）。版本 `v0.35.3`、`v0.36.0`、`v0.36.1` 因已知缺陷已撤回 Release 与 tag。
 > > 0.3.0 的 `tools.register` 不再接受注册期 `when` 条件。本插件改为在 `agent/created` 时把 `answer_search` 注册进**自动搜索子会话自己的 `agent.ctx.tools` 作用域**（创建前预留 `childId`），因此主会话与其他 Agent 的工具表中都看不到它；`execute` 内仍有二次校验。内嵌对话依赖 `sessions.retain(..., { facets: { conversation: true } })`（0.3.0 起必须声明），插件已按此保留引用。
 
 当前以**本地目录**方式安装，不依赖 npm 包名。
@@ -128,7 +128,7 @@ without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 - 需要「项目大致情况」这种背景，但不希望子会话看到所有原文 → **全文摘要**（省上下文，细节会丢；不足时会说明缺什么，而不是臆测）。
 - 需要完整背景，且接受子会话可能把它当成「继续做任务」 → **完整继承**（最费上下文）。
 - 只想问一个具体事实（版本号、路径、某个过去的结论） → **自动搜索**：它先看最后一轮，不足时按关键词回主会话检索段落，面板里显示琥珀色「自动搜索」。
-- 拿不准就先开引用档；真的缺背景时再补：面板里的「同步到最新」会把后续轮次推过去，但不会回补已被裁剪的历史空洞——那要用「补全历史」。
+- 拿不准就先开引用档；真的缺背景时再补：面板里的「补全后续」会把后续轮次推过去，但不会回补已被裁剪的历史空洞——那要用「补全历史」。
 
 ## 截图（待补）
 
