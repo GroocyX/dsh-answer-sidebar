@@ -311,8 +311,9 @@ flowchart TD
 ### 7.6 展示与派生
 
 - 胶囊文案：`x === y ? "y" : "x ~ y"`（`client.js:139-142`），前缀 `继承 ` / `摘要 `（`client.js:1230-1235`）。
-- 落后轮数：`parentTurn - y`（`client.js:1214`），`> 0` 才出现「同步」按钮（`client.js:1249-1259`）。
+- 落后轮数：`parentTurn - y`，`> 0` 才出现「同步到最新」按钮。
 - 「补全历史」仅在 `x > 1` 时出现（`client.js:1221`）——x=1 表示它本来就覆盖全史，没有历史可补。
+- `parentTurn` 不再只在挂载/创建/同步后刷新：`PanelBody` 的 `/progress` effect 还依赖主会话 `SessionSummary.updatedAt`（新 prompt）与 `running`（Turn 开始/结束），并在 `window.focus` / `document.visibilitychange`（恢复可见）时重拉，使用递增请求序号防止旧响应覆盖新值。否则右侧栏 `keepMounted` 的面板会停在旧 `parentTurn`（如 3），`lag = 3 - y(3) = 0`，只剩 `x > 1` 的「补全历史」。修复见 0.36.4。
 
 ---
 
@@ -342,8 +343,8 @@ flowchart TD
 ### 8.4 失败与续传
 
 - 失败时：`status = 'error'`，`error` 记原因，`resumeFrom` 记**该失败批的首轮**，`deliveredLast` 记最后成功送达的批（宿主侧）。
-- 客户端轮询到 `error` 时把 `resumeFrom` 存进面板状态 `resumeAt[childId]`，并提示「再点「同步」将从第 N 轮续传」。
-- 再点「同步」时，若该子会话有 `resumeAt`，客户端改传 `fromTurn = resumeFrom - 1`（`fromTurn` 是排他下界），宿主据此只重建断点之后的 delta；**本次已送达的批次不会重发**。没有 `resumeAt` 时才退回本地 `y`。
+- 客户端轮询到 `error` 时把 `resumeFrom` 存进面板状态 `resumeAt[childId]`，并提示「再点『同步到最新』将从第 N 轮续传」。
+- 再点「同步到最新」时，若该子会话有 `resumeAt`，客户端改传 `fromTurn = resumeFrom - 1`（`fromTurn` 是排他下界），宿主据此只重建断点之后的 delta；**本次已送达的批次不会重发**。没有 `resumeAt` 时才退回本地 `y`。
 - 续传成功或作业正常完成后，客户端会清掉该子会话的 `resumeAt`。
 
 ### 8.5 进度与超时

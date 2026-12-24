@@ -90,6 +90,7 @@
 | 0.36.1 | 2026-12-15 | 0.3.0 兼容补丁：①`answer_search` 改为只在自动搜索子会话的 `agent.ctx.tools` 作用域注册（创建前预留 childId，`agent/created` 时注册、`agent/disposed` 释放、旧子会话按目录标签回退），主会话工具表不再可见；②内嵌对话为空修复：`sessions.retain` 补 `facets: { conversation: true }`，并为 `conversation.content` 补 `onWorkspaceSelected`。两项均经实测确认 |
 | 0.36.2 | 2026-12-15 | 修「引用最近一轮」被记成 1：DraftEditor 回调重复 `rememberTurn(draft.turn ?? 1)` 覆盖宿主返回值 `payload.turn`，删除重复写入；面板加载时自愈旧的 x=y=1 记录（按目录标签「答疑 · 第 N 轮」修正为 N~N）。撤回 v0.36.0 / v0.36.1 的 Release 与 tag；本版为 0.3.0 可用版 |
 | 0.36.3 | 2026-12-22 | 修 DSH 0.3.0-rc.4 下「主会话进行中，答疑子会话完成后主会话被中断」：①主会话运行中，`agent/inbox/inserted` 监听器在宿主 `steer` 的结算通知进入实时收件箱时同步撤下，让主会话走正常无通知路径（工具循环继续原 Turn；已完成答复自然收尾）；②`agent/pre-step` 闸由返回 `{kind:'reject'}` 改为 `{prepend:true}` 的最外层过滤：只有答疑结算通知时返回 `{kind:'enter', messages: []}`（空闲唤醒无模型请求、无 blocked 空 Turn；同时作为运行中竞态的兜底），与真实消息同批时从 `enter.messages` 剔除通知。新增 `scripts/test-settlement-gate.mjs`（pre-step 6 例 + inbox 4 例）并接入 CI |
+| 0.36.4 | 2026-12-24 | 修「引用第 3 轮子会话追问到第 6 轮、主会话到第 5 轮时只显示『补全历史』不显示同步」：根因非轮次索引混用（本地 `turns:v1` 的 `x=3,y=3` 正确按主会话轮次记），而是 `PanelBody` 的 `parentTurn` 只随挂载/创建/同步刷新，`keepMounted` 下停在旧值 3，`lag=3-3=0` 隐藏同步按钮。现在 `parentTurn` effect 额外依赖主会话摘要的 `updatedAt` 与 `running`，并监听窗口 focus / document visibilitychange 重新拉 `/answer-sidebar/progress`，用请求序号丢弃乱序旧响应。另将行内按钮「同步」改名「同步到最新」（tooltip 与相关提示同步更新） |
 
 ## 复用原则（硬规则）
 

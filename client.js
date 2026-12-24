@@ -942,6 +942,14 @@ window.__ModuleLoader__.load({
       }
       const summaries = typeof useSessions === 'function' ? useSessions(value => value.byId) : undefined
       const ownSummary = summaries === undefined ? undefined : summaries[sessionId]
+      // Parent activity that can move its answered Turn forward. `updatedAt`
+      // changes with every new parent prompt; `running` changes when its Turn
+      // starts and finishes. Either must re-read /progress, otherwise a panel
+      // kept mounted in the right sidebar keeps showing the old lag (e.g. 3)
+      // and offers "补全历史" but no "同步到最新" after the parent reaches 5.
+      const parentActivity = ownSummary !== undefined && ownSummary !== null
+        ? `${typeof ownSummary.updatedAt === 'number' ? ownSummary.updatedAt : ''}:${ownSummary.running === true ? '1' : '0'}`
+        : ''
       // SessionSummary carries no workspaceId; `cwd` is what `sessions.create`
       // resolves a workspace from, so pass it through instead.
       const parentCwd = ownSummary !== undefined && typeof ownSummary === 'object' && typeof ownSummary.cwd === 'string'
@@ -1208,7 +1216,7 @@ window.__ModuleLoader__.load({
               if (state === null) {
                 setSyncing(null)
                 setProgress(null)
-                flash(childId, '同步状态查询失败，可再点「同步」')
+                flash(childId, '同步状态查询失败，可再点「同步到最新」')
                 return
               }
               if (state.status === 'running') {
@@ -1224,7 +1232,7 @@ window.__ModuleLoader__.load({
                 flash(
                   childId,
                   typeof state.resumeFrom === 'number'
-                    ? `同步中断（已完成 ${state.done}/${state.total} 批），再点「同步」将从第 ${state.resumeFrom} 轮续传`
+                    ? `同步中断（已完成 ${state.done}/${state.total} 批），再点「同步到最新」将从第 ${state.resumeFrom} 轮续传`
                     : `同步中断（已完成 ${state.done}/${state.total} 批）`,
                 )
                 return
@@ -1243,7 +1251,7 @@ window.__ModuleLoader__.load({
             }
             setSyncing(null)
             setProgress(null)
-            flash(childId, '同步超时，可再点「同步」')
+            flash(childId, '同步超时，可再点「同步到最新」')
           })
           .catch((failure) => {
             setSyncing(null)
@@ -1258,29 +1266,42 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (api === null) return undefined
         let cancelled = false
-        api.parentTurn(sessionId).then((state) => {
-          if (cancelled) return
-          if (typeof state.turn === 'number') {
-            setParentTurn(state.turn)
-            rememberParentTurn(sessionId, state.turn)
-          }
-          if (Array.isArray(state.children)) {
-            setLiveChildren(new Set(state.children))
-            rememberChildren(sessionId, state.children)
-          }
-          // Seed x/y once for children created before spans were tracked; after
-          // that the pane relies on its own record and never scans logs again.
-          if (!Array.isArray(state.children)) return
-          const unknown = state.children.filter(childId => !isOwnChild(childId)).slice(0, 40)
-          if (unknown.length === 0) return
-          api.coverage(unknown).then((coverage) => {
-            if (cancelled || coverage === undefined) return
-            seedCoverage(coverage)
-            setRefreshSignal(value => value + 1)
+        let request = 0
+        const refresh = () => {
+          const ticket = ++request
+          api.parentTurn(sessionId).then((state) => {
+            if (cancelled || ticket !== request) return
+            if (typeof state.turn === 'number') {
+              setParentTurn(state.turn)
+              rememberParentTurn(sessionId, state.turn)
+            }
+            if (Array.isArray(state.children)) {
+              setLiveChildren(new Set(state.children))
+              rememberChildren(sessionId, state.children)
+            }
+            // Seed x/y once for children created before spans were tracked; after
+            // that the pane relies on its own record and never scans logs again.
+            if (!Array.isArray(state.children)) return
+            const unknown = state.children.filter(childId => !isOwnChild(childId)).slice(0, 40)
+            if (unknown.length === 0) return
+            api.coverage(unknown).then((coverage) => {
+              if (cancelled || ticket !== request || coverage === undefined) return
+              seedCoverage(coverage)
+              setRefreshSignal(value => value + 1)
+            }, () => undefined)
           }, () => undefined)
-        }, () => undefined)
-        return () => { cancelled = true }
-      }, [sessionId, refreshSignal])
+        }
+        refresh()
+        const onFocus = () => refresh()
+        const onVisibility = () => { if (document.visibilityState === 'visible') refresh() }
+        window.addEventListener('focus', onFocus)
+        document.addEventListener('visibilitychange', onVisibility)
+        return () => {
+          cancelled = true
+          window.removeEventListener('focus', onFocus)
+          document.removeEventListener('visibilitychange', onVisibility)
+        }
+      }, [sessionId, refreshSignal, parentActivity])
 
       // An archived — or deleted — child must not stay open in the pane.
       useEffect(() => {
@@ -1433,13 +1454,13 @@ window.__ModuleLoader__.load({
                     (!isSearch && (lag > 0 || runningKind === 'sync'))
                       ? h('button', {
                         type: 'button', className: BTN_PRIMARY,
-                        title: '把主会话从该子会话的覆盖终点之后新增的轮次推进过来（x ~ 当前轮）；若上次中断则从断点续传',
+                        title: '同步到最新：把主会话从该子会话的覆盖终点之后新增的轮次推进过来（x ~ 当前轮）；若上次中断则从断点续传',
                         onClick: () => {
                           const resume = resumeAt[id]
                           // `fromTurn` is exclusive, so resume one Turn earlier.
                           onSync(id, typeof resume === 'number' ? resume - 1 : rowTurn)
                         },
-                      }, runningKind === 'sync' ? '同步中…' : '同步')
+                      }, runningKind === 'sync' ? '同步中…' : '同步到最新')
                       : null,
                     (!isSearch && (canRepair || runningKind === 'repair'))
                       ? h('button', {
