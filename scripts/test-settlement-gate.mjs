@@ -52,12 +52,17 @@ const enter = (messages) => ({ kind: 'enter', messages })
   const result = await handler(payload, async () => expected)
   assert.equal(result, expected)
 }
-// Idle wake: next() still runs for its normal side effects, but the final
-// decision is empty so no runtime-context-only model request is made.
+// Idle wake: a new Turn's first proposed step must be rejected outright.
+// Returning empty enter lets an outer prepended listener (time-context) append
+// a snapshot after our decision, which rc4 turns into a model request with no
+// user prompt. Reject short-circuits every outer listener; rc4 records a
+// harmless zero-step blocked Turn and makes no model request.
 {
+  let calls = 0
   const payload = { messages: [settlement], step: 1 }
-  const result = await handler(payload, async () => enter([settlement, runtime]))
-  assert.deepEqual(result, enter([]))
+  const result = await handler(payload, async () => { calls += 1; return enter([settlement, runtime]) })
+  assert.deepEqual(result, { kind: 'reject' })
+  assert.equal(calls, 0)
 }
 // Running turn continued after tools: all other context additions are removed
 // too, so the loop gets the documented empty "enter" continuation.
@@ -73,13 +78,21 @@ const enter = (messages) => ({ kind: 'enter', messages })
   assert.deepEqual(result.messages, [user, runtime, todo])
   assert.equal(result.kind, 'enter')
 }
+// A first step carrying both a notice and a real user prompt is not rejected:
+// the user message must still reach the model, with only the notice removed.
+{
+  const payload = { messages: [settlement, user], step: 1 }
+  const result = await handler(payload, async () => enter([settlement, user, runtime]))
+  assert.equal(result.kind, 'enter')
+  assert.deepEqual(result.messages, [user, runtime])
+}
 // Downstream rejection is still propagated (other gates keep their authority).
 {
   const payload = { messages: [settlement], step: 2 }
   const result = await handler(payload, async () => ({ kind: 'reject' }))
   assert.deepEqual(result, { kind: 'reject' })
 }
-console.log('gate tests passed: 6 cases')
+console.log('gate tests passed: 7 cases')
 
 // A running parent's steered notice is removed synchronously from its inbox.
 {
@@ -88,7 +101,7 @@ console.log('gate tests passed: 6 cases')
   inserted({ agent: running, message: settlement })
   assert.deepEqual(removed, [settlement.id])
 }
-// An idle parent is left alone: its wake is handled by the empty enter above.
+// An idle parent is left alone: its wake is handled by the step-1 reject above.
 {
   const removed = []
   const idle = { status: 'idle', inbox: { remove(id) { removed.push(id); return true } } }

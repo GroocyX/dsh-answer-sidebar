@@ -91,6 +91,7 @@
 | 0.36.2 | 2026-12-15 | 修「引用最近一轮」被记成 1：DraftEditor 回调重复 `rememberTurn(draft.turn ?? 1)` 覆盖宿主返回值 `payload.turn`，删除重复写入；面板加载时自愈旧的 x=y=1 记录（按目录标签「答疑 · 第 N 轮」修正为 N~N）。撤回 v0.36.0 / v0.36.1 的 Release 与 tag；本版为 0.3.0 可用版 |
 | 0.36.3 | 2026-12-22 | 修 DSH 0.3.0-rc.4 下「主会话进行中，答疑子会话完成后主会话被中断」：①主会话运行中，`agent/inbox/inserted` 监听器在宿主 `steer` 的结算通知进入实时收件箱时同步撤下，让主会话走正常无通知路径（工具循环继续原 Turn；已完成答复自然收尾）；②`agent/pre-step` 闸由返回 `{kind:'reject'}` 改为 `{prepend:true}` 的最外层过滤：只有答疑结算通知时返回 `{kind:'enter', messages: []}`（空闲唤醒无模型请求、无 blocked 空 Turn；同时作为运行中竞态的兜底），与真实消息同批时从 `enter.messages` 剔除通知。新增 `scripts/test-settlement-gate.mjs`（pre-step 6 例 + inbox 4 例）并接入 CI |
 | 0.36.4 | 2026-12-24 | 修「引用第 3 轮子会话追问到第 6 轮、主会话到第 5 轮时只显示『补全历史』不显示同步」：根因非轮次索引混用（本地 `turns:v1` 的 `x=3,y=3` 正确按主会话轮次记），而是 `PanelBody` 的 `parentTurn` 只随挂载/创建/同步刷新，`keepMounted` 下停在旧值 3，`lag=3-3=0` 隐藏同步按钮。现在 `parentTurn` effect 额外依赖主会话摘要的 `updatedAt` 与 `running`，并监听窗口 focus / document visibilitychange 重新拉 `/answer-sidebar/progress`，用请求序号丢弃乱序旧响应。另将行内按钮「同步」改名「补全后续」（tooltip 与相关提示同步更新） |
+| 0.36.5 | 2026-12-25 | 修 0.36.4 回归「补全后续后空闲主会话仍开启新一轮模型对话」：现场为通知进 `next-turn`，pre-step 闸返回空 `enter` 后外层 `time-context` 追加时间快照，rc4 仍发起模型请求。修复：仅答疑结算通知且 `payload.step === 1`（空闲唤醒新 Turn 首步）时，在 `next()` 前直接返回 `{kind:'reject'}`，让所有外层监听器短路、不追加任何消息、无模型请求无助手回复；rc4 留下 0 步 blocked 空 Turn（仅日志记账）。运行中 inbox 撤下、step>1 竞态空 enter 兜底、混合批次过滤不变；测试更新为 11 例（pre-step 7 + inbox 4） |
 
 ## 复用原则（硬规则）
 
@@ -131,7 +132,7 @@
   缓解（0.36.3 起三层）：
   1. `systemPrompt.context` 注入一行说明，让父模型把这类记录当内部记账；
   2. `agent/inbox/inserted` 撤下——主会话运行中，宿主把通知 `steer` 进 `next-step` 时，监听器在通知进入实时收件箱的同步阶段调用 `agent.inbox.remove(message.id)`；父会话回到正常无通知路径，当前步骤后继续原 Turn，不产生 blocked。只处理 `answer-` 答疑通知且要求 `agent.status === 'running'`。
-  3. `agent/pre-step` 过滤——钩子以 `{ prepend: true }` 注册在最外层，先调用 `next()` 让其他插件完成正常处理；若本步输入**只有**本插件答疑结算通知（空闲唤醒或运行竞态兜底），返回 `{kind:'enter', messages: []}`；若与真实消息同批，则从 `enter.messages` 中剔除通知。不能返回 `reject`：DSH 0.3.0-rc.4 的 `agent-loop` 把 `reject` 当作 `turnEnds=blocked` 并结束整个 Turn；父会话运行中收到宿主 `steer` 到 `next-step` 的结算通知时，就会在当前步骤跑完后被打断。新语义下空闲唤醒不产生模型请求、不留 blocked 空 Turn；通知仅作为 inbox 记账留在日志，不进入模型输入。
+  3. `agent/pre-step` 过滤/兜底——钩子以 `{ prepend: true }` 注册，但瀑布流外层仍可能有后注册的 prepend 监听器（如 `time-context`）。因此：**空闲唤醒**的新 Turn 第 1 步（`payload.step === 1`）若输入全部是本插件结算通知，在调用 `next()` 前直接返回 `{kind:'reject'}`，外层监听器见到 reject 全部短路，不追加快照，不发起模型请求、不产生助手回复；代价是 rc4 记录一条 0 步 blocked 空 Turn（仅日志）。**运行竞态**（step > 1）仍返回 `{kind:'enter', messages: []}`；与真实用户消息同批时只从 `enter.messages` 剔除通知，保留真实输入和上下文。不能对所有情况都 `reject`：运行中拒绝会结束整个主会话 Turn（0.36.3 已修）。
 - **任务清单**：内置 `todos` 投影在**每个 `turn/start` 置空**（`dsh-tool-todo/src/index.ts:130`），`turn/end` 保留。所以清单天然是"本轮计划"，跨轮/重启都会消失；长期记录以本文件为准。
 - **删除会话**：无官方 API，只能走"备份→摘注册表→删日志→删投影缓存→复扫"；UI 内不提供删除入口，只有只读的「移除」语义。
 

@@ -4,6 +4,14 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)（SemVer）：`0.x` 阶段次版本号对应功能，修订号对应修复。带「含 …」的条目表示把若干细碎补丁合并到该功能版本下叙述。
 
+## [0.36.5] - 2026-12-25
+
+- **修复（0.36.4 回归）**：点击「补全后续」让答疑子会话完成同步后，空闲的主会话仍会开启一轮新的模型对话，助手对空输入回复（用户看到没有提问却多出一条助手消息）。
+  - 现场：会话 `session-9e048933…` 2026-12-25 07:43:43Z（15:43 HKT）收到答疑子会话 `b5347924…`（`answer-a1750b89`）的结算通知 `next-turn`（seq 1947），turn 17 启动（seq 1948）；通知本身被 pre-step 过滤，未成为 `user/message`，但外层 `time-context` 随后追加了时间快照（seq 1951），运行时时序又加上 runtime-context（seq 1952），于是 rc4 发起了模型请求（seq 1953），产生了本不该存在的助手回复（seq 1957）。
+  - 根因：`agent/pre-step` 是 waterfall；`{ prepend: true }` 只保证注册当时排在前面，agent 作用域或其他后注册的 prepend 监听器（如 `time-context`）仍可包在插件外层。插件返回空的 `{kind:'enter', messages: []}` 后，外层监听器继续执行并把快照追加进 `messages`，空唤醒重新变成有输入的模型 Step。
+  - 修复：当 `payload.messages` **全部**是答疑结算通知且是空闲唤醒的新 Turn 第 1 步（`payload.step === 1`）时，在调用 `next()` 之前直接返回 `{kind:'reject'}`。所有外层 pre-step 监听器见到 `reject` 都会短路，不再追加任何快照，rc4 不发起模型请求；代价是日志留下一条 0 步 `blocked` 空 Turn（无助手回复，不影响正在运行的主会话）。运行中仍由 `agent/inbox/inserted` 同步撤下通知；step > 1 的竞态兜底与混合批次过滤不变，真实用户消息同批时不会被 reject。
+  - 测试：`scripts/test-settlement-gate.mjs` 更新为空闲唤醒 step 1 断言直接 `reject` 且不调用 `next()`；新增“通知 + 真实用户消息同批”用例。共 11 个用例（pre-step 7 + inbox 4）通过；`node --check index.js`、`node --check client.js` 通过。
+
 ## [0.36.4] - 2026-12-24
 
 - **修复**：在主会话引用了第 3 轮创建答疑子会话，之后子会话自己追问到第 6 轮，再回主会话继续到第 5 轮时，管理面板只出现「补全历史」、没有「同步」。这不是覆盖轮次被记成子会话轮数：本地 `turns:v1` 里该子会话仍是 `x=3, y=3`（覆盖的是主会话轮次），而是面板的 `parentTurn` 只在挂载/创建/同步后才刷新；右侧栏 `keepMounted` 的面板一直显示旧的主会话最新轮次 3，于是 `lag = parentTurn - y = 0`，隐藏了同步按钮，只留下 `x > 1` 的「补全历史」。现在 `parentTurn` 刷新同时由主会话 `SessionSummary.updatedAt`（每次新 prompt 更新）与 `running`（Turn 开始/结束切换）驱动，并在窗口 `focus` / 页面恢复可见时重新拉取 `/answer-sidebar/progress`，并用请求序号丢弃过期响应；保存的覆盖区间保持不变，无需清 localStorage。

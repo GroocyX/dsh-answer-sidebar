@@ -364,9 +364,9 @@ flowchart TD
 
 ## 9. 结算通知与 pre-step 闸的时序
 
-事实前提（DSH 0.3.0-rc.4）：子会话 run 一结算，Host 就从常驻表移除它，与插件是否 `dispose` 无关；此后任何「答完再追问」或同步都走 `restoreTarget → materialize`，delivery 缺省为 `parent`（`dsh-subagent/src/manager.ts:1088`），必然向父会话投一条结算记录。因此 `delivery: 'caller'`（`index.js:791`）只保证**首问**的回答不回传。主会话 `running` 时 `notifySettlement` 用 `steer` 把通知写进 `next-step`（`manager.ts:1323-1338`）；空闲时写进 `next-turn`。
+事实前提（DSH 0.3.0-rc.4）：子会话 run 一结算，Host 就从常驻表移除它，与插件是否 `dispose` 无关；此后任何「答完再追问」或同步都走 `restoreTarget → materialize`，delivery 缺省为 `parent`（`dsh-subagent/src/manager.ts:1088`），必然向父会话投一条结算记录。因此 `delivery: 'caller'`（`index.js:791`）只保证**首问**的回答不回传。主会话 `running` 时 `notifySettlement` 用 `steer` 把通知写进 `next-step`（`manager.ts:1323-1338`）；空闲时写进 `next-turn` 并唤醒一个新 Turn。
 
-插件并不试图阻止宿主写出这条记录（公开 API 做不到），而是三层处理：
+插件不阻止宿主写出这条记录（公开 API 做不到），而是三层处理：
 
 ```mermaid
 sequenceDiagram
@@ -384,29 +384,24 @@ sequenceDiagram
         P->>H: inbox/inserted → 同步 remove(message.id)
         Note over P: 当前步骤后继续原 Turn<br/>不产生 blocked
     else 主会话空闲（通知进 next-turn，唤醒新 Turn）
-        P->>H: agent/pre-step（该步输入只有这条记录）
-        H-->>P: { kind: 'enter', messages: [] }
-        Note over P: 无模型请求、无 blocked 空回合
+        P->>H: agent/pre-step（新 Turn step=1，仅结算通知）
+        H-->>P: { kind: 'reject' }（在调用 next 前）
+        Note over P: 外层 time-context 等也短路<br/>无模型请求、无助手回复<br/>日志留一条 0 步 blocked 空 Turn
     end
 ```
 
 1. **提示侧**：`systemPrompt.context` 注入一行说明（`index.js:1335-1341`），让父模型把结算记录当内部记账，不转述、不改答案（文案见 `index.js:827-833`）。
-2. **执行侧（运行中，主路径）**：`agent/inbox/inserted` 监听器检查通知是否属于答疑子会话，且父 `agent.status === 'running'`。若是，就同步调用 `agent.inbox.remove(message.id)` 把刚由宿主 `steer` 写入 `next-step` 的通知撤下（`index.js:1363-1378`）。移除发生在 `Agent.send → inbox.splice → emit inserted → wakeDriver` 的同步序列内、循环下一次 claim 之前，所以父会话回到完全正常的无通知路径：上一答复已完成则自然 `completed`；工具调用步骤后继续原 Turn。空闲父会话（`status === 'idle'`）的通知不在此移除，交给下面的 pre-step 过滤。
-3. **执行侧（pre-step 过滤/空闲唤醒）**：`agent/pre-step` 钩子以 `{ prepend: true }` 注册在最外层（`index.js:1343-1362`）。输入不含答疑结算通知时直接 `next()`；含通知时先 `await next()` 让其他插件照常产出上下文，再处理最终决策：
-   - `payload.messages` 非空且**每一条**都 `isAnswerSettlement`：返回 `{kind: 'enter', messages: []}`；
-   - 通知与真实消息同批：返回 `{...decision, messages: decision.messages.filter(m => !isAnswerSettlement(m))}`，只去通知；
-   - 下游返回 `reject`：原样透传（别的闸仍有效）。
+2. **运行中主路径**：`agent/inbox/inserted` 监听器在父 `agent.status === 'running'` 且消息是 `isAnswerSettlement(message)` 时，同步调用 `agent.inbox.remove(message.id)` 撤下刚由宿主 `steer` 写入 `next-step` 的通知（`index.js:1365-1380`）。移除发生在 `Agent.send → inbox.splice → emit inserted → wakeDriver` 的同步序列内、循环下一次 claim 之前，所以父会话回到完全正常的无通知路径：上一答复已完成则自然 `completed`；工具调用步骤后继续原 Turn。只处理 `answer-` 答疑通知；空闲父会话的通知不在此移除。
+3. **pre-step 闸（空闲唤醒/运行竞态兜底）**：钩子带 `{ prepend: true }` 注册，但 Cordis `waterfall` 中 agent 作用域或其他后注册的 prepend 监听器仍可能包在插件外层（0.36.4 实测 `time-context` 即如此）。因此不能只靠返回空 `enter`：外层监听器会在其后继续追加时间/运行时快照，把空唤醒变成带 snapshot 的模型请求（0.36.4 回归）。现在的决策：
+   - 输入非空、含本插件答疑结算通知，且**全部**是通知、`payload.step === 1`（空闲唤醒的新 Turn 首步）：在 `await next()` **之前**直接返回 `{kind:'reject'}`。所有外层监听器见到 `reject` 立即返回，不再追加任何消息；rc4 `agent-loop` 把该 Turn 记成 0 步 `blocked` 后结束，不调用模型、不产生助手回复。
+   - `payload.step > 1`（运行竞态兜底，正常已被 inbox 撤下）：先 `await next()` 让其他插件完成处理；全部是通知时返回 `{kind:'enter', messages: []}`；下游 `reject` 原样透传。
+   - 通知与真实用户消息同批：先 `await next()`，再从最终 `enter.messages` 中过滤掉通知，保留真实消息与其他插件的上下文；绝不因一条记账通知把真实用户输入 reject 掉。
 
-   运行中的主路径通常已在收件箱阶段撤下通知，pre-step 这一层同时兜住空闲唤醒与竞态残留（例如通知在监听器运行前已被 claim）。
+**为什么运行中不能 `reject`**：DSH 0.3.0-rc.4 的 `agent-loop/src/agent.ts:335-339` 把 pre-step 的 `reject` 作为 `turnEnds={kind:'blocked'}` 并结束当前 Turn。主会话运行中若在其后续步骤被 reject，会截断剩余工作（0.36.3 修复的问题）。所以运行中靠 inbox 撤下，只有空闲新 Turn 第一步才 reject。
 
-**为什么不能用 `reject`**：DSH 0.3.0-rc.4 的 `agent-loop/src/agent.ts:335-339` 把 pre-step 的 `reject` 作为 `turnEnds={kind:'blocked'}` 并结束整个 Turn。答疑子会话被恢复后再次结算时，Host 在主会话运行中把通知以 `steer` 写进 `next-step`；主会话当前步骤跑完后进入 pre-step，插件一 `reject`，整个主会话 Turn 就被标成 `blocked` 而停止。`enter` + 空消息由 agent-loop 正常处理：空闲唤醒（新 Turn 第 1 步、消息为空）直接以 `completed` 结束且不调用模型；工具步骤之后的续步（`turnEnds=null`）照常继续；上一答复已完成时则按 `turnEnds` 正常收尾。
+`isAnswerSettlement` 的双重判据（`index.js:198-208`）：`message.source.kind === 'subagent-settled'`，且文本以 `Background subagent answer-` 开头（本插件子会话名固定为 `answer-<uuid8>`）。
 
-`isAnswerSettlement` 的双重判据（`index.js:198-208`）：
-
-- `message.source.kind === 'subagent-settled'`；
-- 文本以 `Background subagent answer-` 开头——因为本插件子会话名固定为 `answer-<uuid8>`。
-
-新语义下结算通知只作为主会话收件箱记账留在日志中，不会进入模型输入；空闲不再留下 blocked 空 Turn，运行中的主会话也不会被截断。首次答复走 `delivery:'caller'`，根本不会产生这条通知。
+0.36.5 语义下的取舍：结算通知是收件箱记账，不进入模型输入；运行中的主会话不被打断；空闲时不再出现助手对空输入自说自话，但父日志会保留一条无模型请求的 0 步 blocked 空 Turn（这是 rc4 下对任意监听顺序都稳健的最小代价；引用轮次/已作答轮次统计本来就跳过无助手正文的轮次）。
 
 ---
 

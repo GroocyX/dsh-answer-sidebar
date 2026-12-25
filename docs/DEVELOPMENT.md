@@ -157,7 +157,7 @@ React 函数组件里，`useState` 必须在任何**在本次渲染早期读取�
 补充两条容易漏的：
 
 - **落地即打开**：创建成功后应当自动进入该子会话，而不是停在列表（`client.js:945-953`、`PROGRESS.md:45`）。若被「已删除子会话」保护弹回，是 `liveChildren` 乐观加入那段出了问题（`client.js:949-951`）。
-- **父会话不被唤醒、也不被中断**：子会话结算时宿主仍会写入一条 `Background subagent answer-… finished` 收件箱通知。主会话**运行中**时，`agent/inbox/inserted` 监听器会在它进入实时收件箱的同步阶段用 `agent.inbox.remove(message.id)` 撤下（`index.js:1363-1378`），随后当前步骤结束后应**继续原 Turn**，不再出现 `turn/end {kind:'blocked'}`；若通知到达 pre-step（空闲唤醒/竞态），外层过滤器会把它吞掉并返回 `{kind:'enter', messages: []}`（不是 `reject`，`index.js:1343-1362`）。空闲时**不应**触发新的模型回合或留下 blocked 空 Turn。可跑 `npm test` 验证 10 个用例（`scripts/test-settlement-gate.mjs`）。
+- **父会话不被唤醒、也不被中断**：子会话结算时宿主仍会写入一条 `Background subagent answer-… finished` 收件箱通知。主会话**运行中**时，`agent/inbox/inserted` 监听器会在它进入实时收件箱的同步阶段用 `agent.inbox.remove(message.id)` 撤下（`index.js:1365-1380`），当前步骤结束后应**继续原 Turn**，不再出现 `turn/end {kind:'blocked'}`；**空闲**时宿主以 `next-turn` 唤醒新 Turn，`agent/pre-step` 在 `payload.step === 1` 且输入全部是答疑结算通知时、调用 `next()` 之前直接返回 `{kind:'reject'}`，使外层 `time-context` 等监听器也短路：**不应产生模型请求或助手回复**，但日志会留下一条 0 步 `blocked` 空 Turn（预期行为，不是回归）；step > 1 的竞态才用空 `enter`，混合批次只剔除通知。可跑 `npm test` 验证 11 个用例（`scripts/test-settlement-gate.mjs`）。
 
 ---
 
@@ -241,7 +241,7 @@ curl -s -m 60 -X POST "http://127.0.0.1:54144/answer-sidebar/sync" \
 | 同步 delta 与分批 | `index.js:244-294` |
 | 同步作业与发送循环 | `index.js:805-904` |
 | 路由注册与错误码 | `index.js:669-933` |
-| 结算提示与 pre-step 过滤 / inbox 撤下 | `index.js:198-208`、`index.js:827-833`、`index.js:1335-1378` |
+| 结算提示与 pre-step 过滤 / inbox 撤下 | `index.js:198-208`、`index.js:827-833`、`index.js:1335-1380` |
 | 覆盖范围 x/y | `client.js:53-171` |
 | 面板列表、过滤、排序 | `client.js:806-935` |
 | 同步轮询与行内状态 | `client.js:1018-1088` |

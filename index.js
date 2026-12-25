@@ -1340,23 +1340,25 @@ export function apply(ctx) {
     }), 'answer-sidebar: settlement note')
   })
 
-  // Host bookkeeping is not parent input. Drop answer-child settlement notices
-  // from the claimed step instead of rejecting it: in DSH 0.3.0-rc.4 a
-  // rejected pre-step ends the parent Turn as `blocked`, which cut a running
-  // main Session off at the next step boundary (typically after a sidebar
-  // follow-up restored the answer child with the Host's default `parent`
-  // delivery). An empty `enter` makes the loop skip an idle wake without a
-  // model request, or continue a tool-driven step with no notice shown.
-  // Prepend so the final decision is cleaned after other pre-step listeners
-  // have contributed their normal runtime context.
+  // Host bookkeeping is not parent input. A running parent receives the notice
+  // as `steer` into next-step, so the inbox listener below removes it first;
+  // this pre-step hook is its race fallback. For an idle wake (a new Turn's
+  // first proposed step) returning only an empty `enter` is not enough: an
+  // outer prepended listener such as time-context can still append a snapshot
+  // after our decision, which makes rc4 start a model request with no user
+  // prompt. Reject that first step instead so every outer listener short-
+  // circuits. rc4 records one zero-step `blocked` Turn, but makes no model
+  // request and produces no assistant reply; the user sees no new round.
   ctx.inject(['agents'], (scoped) => {
     scoped.effect(() => scoped.on('agent/pre-step', async (payload, next) => {
       const messages = payload !== null && payload !== undefined ? payload.messages : undefined
       if (!Array.isArray(messages) || messages.length === 0) return next()
       if (!messages.some(isAnswerSettlement)) return next()
+      const onlySettlements = messages.every(isAnswerSettlement)
+      if (onlySettlements && payload.step === 1) return { kind: 'reject' }
       const decision = await next()
       if (decision === null || decision === undefined || decision.kind !== 'enter') return decision
-      if (messages.every(isAnswerSettlement)) return { kind: 'enter', messages: [] }
+      if (onlySettlements) return { kind: 'enter', messages: [] }
       return { ...decision, messages: decision.messages.filter((message) => !isAnswerSettlement(message)) }
     }, { prepend: true }), 'answer-sidebar: filter settlement notices from steps')
 
