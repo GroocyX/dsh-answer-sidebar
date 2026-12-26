@@ -11,6 +11,7 @@
   - 根因：`agent/pre-step` 是 waterfall；`{ prepend: true }` 只保证注册当时排在前面，agent 作用域或其他后注册的 prepend 监听器（如 `time-context`）仍可包在插件外层。插件返回空的 `{kind:'enter', messages: []}` 后，外层监听器继续执行并把快照追加进 `messages`，空唤醒重新变成有输入的模型 Step。
   - 修复：当 `payload.messages` **全部**是答疑结算通知且是空闲唤醒的新 Turn 第 1 步（`payload.step === 1`）时，在调用 `next()` 之前直接返回 `{kind:'reject'}`。所有外层 pre-step 监听器见到 `reject` 都会短路，不再追加任何快照，rc4 不发起模型请求；代价是日志留下一条 0 步 `blocked` 空 Turn（无助手回复，不影响正在运行的主会话）。运行中仍由 `agent/inbox/inserted` 同步撤下通知；step > 1 的竞态兜底与混合批次过滤不变，真实用户消息同批时不会被 reject。
   - 测试：`scripts/test-settlement-gate.mjs` 更新为空闲唤醒 step 1 断言直接 `reject` 且不调用 `next()`；新增“通知 + 真实用户消息同批”用例。共 11 个用例（pre-step 7 + inbox 4）通过；`node --check index.js`、`node --check client.js` 通过。
+  - 已实测：DSH Desktop `0.3.0-rc.4` 重启加载 0.36.5 后，空闲时点「补全后续」并等子会话完成，不再出现新的助手回复或空模型轮次。
 
 ## [0.36.4] - 2026-12-24
 

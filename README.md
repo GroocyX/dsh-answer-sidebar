@@ -6,7 +6,7 @@ answer arrives in a small right-sidebar window instead of the main context. Sub-
 persist, can be synced with later turns, re-opened from the main view, and archived
 without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
-**状态**：v0.36.5（开发中；v0.36.4 为当前最新 Release）。下文描述的能力与限制均按当前源码核对。
+**状态**：v0.36.5（最新发布）。下文描述的能力与限制均按当前源码核对。
 
 ## 一句话定位
 
@@ -87,7 +87,7 @@ without deleting anything. Requires DSH `>= 0.2.0`; MIT licensed.
 
 > DSH 在启动时会读取本插件的 `engines.dsh` 做兼容性预检：不在范围内会被跳过（stderr 打印 `skipping profile bundle` / `disabling profile plugin`），不会加载任何代码。升级 DSH 后若插件消失，先看这一项。  
 > 0.3.0 起官方移除了 `conversation.session.header.actions.subagent.footer` 槽位，本插件已不再向它注册（旧版子代理页底部的归档提示因此不再出现）；其余入口与功能在 0.3.0-rc.2 与 0.3.0-rc.4 上正常加载。
-> **旧版 Release**：`v0.35.x` 及更早的 Release 只适用于 DSH 0.2.x（不兼容 0.3.0，请用 [v0.36.4](https://github.com/GroocyX/dsh-answer-sidebar/releases/tag/v0.36.4)）。版本 `v0.35.3`、`v0.36.0`、`v0.36.1` 因已知缺陷已撤回 Release 与 tag。
+> **旧版 Release**：`v0.35.x` 及更早的 Release 只适用于 DSH 0.2.x（不兼容 0.3.0，请用 [v0.36.5](https://github.com/GroocyX/dsh-answer-sidebar/releases/tag/v0.36.5)）。版本 `v0.35.3`、`v0.36.0`、`v0.36.1` 因已知缺陷已撤回 Release 与 tag。
 > > 0.3.0 的 `tools.register` 不再接受注册期 `when` 条件。本插件改为在 `agent/created` 时把 `answer_search` 注册进**自动搜索子会话自己的 `agent.ctx.tools` 作用域**（创建前预留 `childId`），因此主会话与其他 Agent 的工具表中都看不到它；`execute` 内仍有二次校验。内嵌对话依赖 `sessions.retain(..., { facets: { conversation: true } })`（0.3.0 起必须声明），插件已按此保留引用。
 
 当前以**本地目录**方式安装，不依赖 npm 包名。
